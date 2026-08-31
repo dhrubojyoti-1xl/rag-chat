@@ -46,6 +46,7 @@ import CategoryManagement from './pages/admin/CategoryManagement.jsx';
 import DocumentView from './pages/admin/DocumentView.jsx';
 import PolicyDocuments from './pages/admin/PolicyDocuments.jsx';
 import EmployeeHandbook from './pages/handbook/EmployeeHandbook.jsx';
+import CompanyAssistant from './pages/assistant/CompanyAssistant.jsx';
 import HandbookReport from './pages/handbook/HandbookReport.jsx';
 import SupportTickets from './pages/admin/SupportTickets.jsx';
 
@@ -158,6 +159,15 @@ function App() {
               <Route path="/documents/:id/office-edit" element={<OfficeEditor />} />
               <Route path="/admin/policy-documents/:id/office-edit" element={<OfficeEditor entity="policy" />} />
               <Route path="/documents/:id" element={<DocumentDetail />} />
+
+              {/* Company Assistant — org-scoped, like the rest of the document
+                  modules. Gated on `documents:read`, the same permission the
+                  document list uses: a role that cannot read documents has
+                  nothing for the assistant to search. WHICH documents are
+                  searched is decided per user on the server. */}
+              <Route element={<ProtectedRoute requiredPermission="documents:read" />}>
+                <Route path="/assistant" element={<CompanyAssistant />} />
+              </Route>
 
               {/* Signatures */}
               <Route path="/signatures" element={<SignatureManagement />} />

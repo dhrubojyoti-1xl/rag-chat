@@ -1,10 +1,12 @@
 import cron from 'node-cron';
+import config from '../config/index.js';
 import { runExpiryReminders } from './expiryReminder.job.js';
 import { runAutoArchive } from './autoArchive.job.js';
 import { runScheduledUsageReports } from './usageReport.job.js';
 import { runActivityReminders } from './activityReminder.job.js';
 import { runInactivityReminders } from './inactivityReminder.job.js';
 import { runVisitorLogCleanup } from './visitorLogCleanup.job.js';
+import { runAssistantIndexing } from './assistantIndex.job.js';
 import { runSoftwareWatchRollups } from '../softwareWatch/index.js';
 
 export const initCronJobs = () => {
@@ -44,6 +46,18 @@ export const initCronJobs = () => {
   cron.schedule('30 2 * * *', async () => {
     console.log('Running visitor log cleanup job (scheduled 2:30 AM)...');
     await runVisitorLogCleanup();
+  });
+
+  // Company Assistant: incrementally index new/changed documents and newly
+  // published policies overnight, so the assistant's knowledge stays current
+  // with no manual step. Unchanged sources are skipped by content hash, and the
+  // job no-ops entirely when ANTHROPIC_API_KEY is unset.
+  cron.schedule(config.assistant.indexJobCron, async () => {
+    try {
+      await runAssistantIndexing();
+    } catch (err) {
+      console.error('Company Assistant indexing job failed:', err.message);
+    }
   });
 
   // SoftwareWatch rollups: snapshot per-tenant + platform metrics (active_users,

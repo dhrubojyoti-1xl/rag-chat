@@ -1313,3 +1313,80 @@ model EmailProvider {
   @@index([enabled, priority])
   @@map("email_providers")
 }
+
+// ─── COMPANY ASSISTANT (retrieval index) ─────────────────────────────────────
+// The Company Assistant answers employee questions from APPROVED company
+// information. It never queries the source files at answer time — it searches
+// this index, which is built by src/services/assistant/index.service.js from
+// the documents and policies that already exist in the app.
+//
+// SECURITY: a chunk is only ever a COPY of text the app already stores. It
+// carries `orgId` + (`sourceType`, `sourceId`) so retrieval can be filtered to
+// the exact set of sources the asking employee is allowed to open — the same
+// visibility / Secure-Folder / Secure-Document / policy-targeting rules the
+// document list itself uses. Nothing here grants access; the index is always
+// filtered by an authorised id list computed BEFORE the search runs.
+//
+// Scalar refs only (no Prisma relations) so the index stays decoupled from the
+// document lifecycle: a deleted source simply has its chunks purged by the
+// indexer, and a stale chunk can never resurrect a deleted document because
+// retrieval re-verifies every hit against the live source row.
+model AssistantChunk {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  // "document" → sourceId is a Document id; "policy" → an OrgPolicy id.
+  sourceType  String
+  sourceId    String   @db.ObjectId
+  // Denormalised so a search hit can be rendered without a second lookup. Both
+  // are re-read from the live source before an answer cites them.
+  sourceTitle String
+  // 0-based position of this chunk within the extracted text.
+  chunkIndex  Int
+  // 1-based page number when the extractor knows it (PDF); null otherwise.
+  page        Int?
+  // Nearest preceding heading, when one was detected. Never fabricated.
+  section     String?
+  text        String
+  // Lower-cased, de-duplicated keyword list for the lexical fallback search
+  // (used when the MongoDB text index is unavailable).
+  keywords    String[] @default([])
+  // Unit-normalised embedding quantised to int8 (one byte per dimension,
+  // scale 127). Null when no embedding provider is configured — the assistant
+  // then runs in lexical-only retrieval mode. Bytes rather than Float[] keeps
+  // a 1536-dim vector at 1.5 KB instead of 12 KB, which is what makes an
+  // in-database candidate sweep affordable without a dedicated vector store.
+  embedding   Bytes?
+  embeddingModel String?
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, sourceType, sourceId])
+  @@index([orgId, sourceId])
+  @@map("assistant_chunks")
+}
+
+// One row per indexed source, so re-indexing is idempotent and cheap: a source
+// whose content hash is unchanged is skipped entirely. Also records sources
+// that yielded NO text (scanned PDFs, images) so they aren't re-extracted on
+// every run, and surfaces coverage/errors to the org admin.
+model AssistantSourceIndex {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  sourceType  String   // "document" | "policy"
+  sourceId    String   @db.ObjectId
+  sourceTitle String
+  // SHA-256 of the extracted text + the source's stored file key, so a new
+  // version or a replaced file re-indexes but an unchanged one does not.
+  contentHash String
+  chunkCount  Int      @default(0)
+  textChars   Int      @default(0)
+  // "indexed" | "empty" (no extractable text) | "unsupported" | "failed"
+  status      String   @default("indexed")
+  error       String?
+  indexedAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([sourceType, sourceId])
+  @@index([orgId])
+  @@index([orgId, status])
+  @@map("assistant_source_index")
+}
