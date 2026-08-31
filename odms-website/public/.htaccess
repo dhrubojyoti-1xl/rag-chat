@@ -1,0 +1,22 @@
+# Enable directory index
+DirectoryIndex index.html
+
+# Enable rewrite engine
+RewriteEngine On
+
+# If the request is not a file or directory, try adding .html
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.html -f
+RewriteRule ^(.*)$ $1.html [L]
+
+# If the request is a directory without trailing slash, add it
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteCond %{REQUEST_URI} !/$
+RewriteRule ^(.*)$ $1/ [R=301,L]
+
+# Prevent directory listing
+Options -Indexes
+
+# Allow access to all directories (fix 403)
+Options +FollowSymLinks

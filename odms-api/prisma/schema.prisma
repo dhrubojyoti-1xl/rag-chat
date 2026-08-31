@@ -1,0 +1,1315 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  name              String
+  slug              String   @unique
+  logo              String?
+  address           String?
+  phone             String?
+  email             String?
+  subscriptionPlan  String   @default("free")
+  country           String?  // ISO-2 code (auto-detected, admin-editable)
+  currency          String?  // resolved billing currency for the country package
+  storageLimit      Float    @default(10737418240) // 10GB in bytes
+  isActive          Boolean  @default(true)
+  source            String   @default("admin") // "admin" | "self_registered"
+  subscriptionStatus  String   @default("trial")   // trial | active | past_due | suspended | cancelled
+  billingCycle        String   @default("monthly")  // monthly | yearly
+  trialEndsAt         DateTime?
+  currentPeriodStart  DateTime?
+  currentPeriodEnd    DateTime?
+  emailVerified       Boolean  @default(false)
+  emailVerifyToken    String?
+  emailVerifyExpires  DateTime?
+  razorpayOrderId     String?
+  razorpayPaymentId   String?
+  // Shareable code powering /register?ref=<code>. Generated lazily the first
+  // time an org opens its Referrals page, so existing orgs need no backfill.
+  //
+  // Deliberately NOT @unique: MongoDB treats every missing/null value as the
+  // same key, so a unique index here fails to build the moment two orgs haven't
+  // generated a code yet ("E11000 dup key: { referralCode: null }"). Uniqueness
+  // is enforced in referral.service.ensureReferralCode(), which checks before
+  // assigning and retries on the (1-in-a-trillion) collision.
+  referralCode        String?
+  // Bumped whenever the org's auth policy (e.g. require2fa) changes. Tokens
+  // issued before this instant are rejected by the auth middleware, forcing
+  // every logged-in org user to re-login on their next request/refresh.
+  authPolicyChangedAt DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users             User[]
+  roles             Role[]
+  departments       Department[]
+  folders           Folder[]
+  categories        Category[]
+  tags              Tag[]
+  documents         Document[]
+  workflows         ApprovalWorkflow[]
+  comments          Comment[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  sharedLinks       SharedLink[]
+  orgSettings       OrgSetting[]
+  orgPolicies       OrgPolicy[]
+  signatureRequests SignatureRequest[]
+  renewalReminders  RenewalReminder[]
+  visitorLogs       VisitorLog[]
+  visitorSessions   VisitorSession[]
+  supportTickets    SupportTicket[]
+  invoices          Invoice[]
+  referralsMade     Referral[] @relation("Referrer")
+  referralReceived  Referral?  @relation("Referred")
+  memberships       Membership[]
+
+  @@index([referralCode])
+  @@map("organizations")
+}
+
+/// One row per referred organisation.
+///
+/// Lifecycle:
+///   1. New org registers via /register?ref=<code> → row created,
+///      status='pending', bonusDaysGranted=0.
+///   2. The referred org's payment is verified and its subscription activates
+///      → status='rewarded', bonusDaysGranted stamped with the value LOCKED AT
+///      THAT MOMENT, and the referrer's trial/renewal date is extended.
+///   3. Refund / fake signup / deletion → status='void' and the granted days
+///      are clawed back off the referrer.
+///
+/// Why lock the bonus at activation rather than read live config at any point:
+/// otherwise raising the platform bonus from 30 to 90 days would silently
+/// re-price every already-pending referral. Locking means a referrer gets what
+/// was on offer when the referral actually converted.
+///
+/// Only a VERIFIED PAYMENT rewards a referral — never a manual activation by a
+/// Master Admin — so routine admin work can't quietly mint free days.
+model Referral {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  referrerOrgId  String   @db.ObjectId
+  // Unique: an organisation can only ever be referred once, which is what stops
+  // the same signup being credited twice.
+  referredOrgId  String   @unique @db.ObjectId
+  // The code that resolved this pair — kept for audit even if the referrer
+  // later regenerates their code.
+  code           String
+  status         String   @default("pending") // pending | rewarded | void
+  bonusDaysGranted Int    @default(0)
+  signedUpAt     DateTime @default(now())
+  rewardedAt     DateTime?
+  voidedAt       DateTime?
+  voidReason     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  referrer       Organization @relation("Referrer", fields: [referrerOrgId], references: [id])
+  referred       Organization @relation("Referred", fields: [referredOrgId], references: [id])
+
+  @@index([referrerOrgId, status])
+  @@index([code])
+  @@map("referrals")
+}
+
+// One row per subscription activation (real payment, manual activation, or demo
+// checkout). Immutable financial record — feeds the Super Admin Invoices page
+// and each org's Billing → Payment History.
+model Invoice {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  invoiceNumber         String   @unique
+  orgId                 String   @db.ObjectId
+  organization          Organization @relation(fields: [orgId], references: [id])
+  orgName               String   // denormalised so the invoice reads correctly even if the org is renamed
+  plan                  String
+  planName              String?
+  billingCycle          String   @default("monthly") // monthly | yearly
+  // `amount` is the actual charged total (after any coupon discount).
+  // originalAmount/discount/couponCode capture the coupon breakdown so the
+  // receipt can show Subtotal → Discount → Total. All three are optional so
+  // pre-coupon invoices (and manual/no-coupon activations) read correctly.
+  amount                Float     @default(0)
+  originalAmount        Float?    // list price before discount (null = same as amount)
+  discount              Float     @default(0) // amount knocked off by the coupon
+  couponCode            String?   // the coupon applied at checkout, if any
+  currency              String    @default("USD")
+  provider              String    // razorpay | stripe | manual | demo
+  status                String    @default("paid") // paid | refunded | failed
+  periodStart           DateTime?
+  periodEnd             DateTime?
+  razorpayOrderId       String?
+  razorpayPaymentId     String?
+  stripePaymentIntentId String?
+  notes                 String?
+  createdAt             DateTime  @default(now())
+
+  @@index([orgId])
+  @@index([createdAt])
+  @@index([status])
+  @@index([provider])
+  @@map("invoices")
+}
+
+model User {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  orgId           String    @db.ObjectId
+  email           String
+  password        String
+  firstName       String
+  lastName        String
+  phone           String?
+  avatar          String?
+  roleId          String?   @db.ObjectId
+  departmentId    String?   @db.ObjectId
+  signatureImage  String?
+  is2faEnabled    Boolean   @default(false)
+  // Admin-controlled per-user 2FA requirement. When true, this user is forced
+  // to set up 2FA on their next login even if the org-wide policy is off — this
+  // is what lets an Org Admin enable 2FA for an individual user. Defaults false
+  // so existing users are unaffected (login behaviour is identical until set).
+  twofaRequired   Boolean   @default(false)
+  twofaSecret     String?
+  // Secret for an IN-PROGRESS authenticator pairing. setup2FA parks the new
+  // secret here and only confirm2FASetup promotes it to twofaSecret, so an
+  // abandoned or repeated setup can never clobber a working secret and lock
+  // the user out of their own account.
+  twofaPendingSecret String?
+  lastTwofaStep   Int?
+  // Set when an admin resets/regenerates this user's password (or a forgot-
+  // password reset completes). The auth middleware rejects any JWT issued
+  // before this instant, so old sessions are invalidated server-side.
+  passwordChangedAt DateTime?
+  status          String    @default("active")
+  lastLogin       DateTime?
+  // Timestamp of the last time this user opened the Latest Updates page. The
+  // "New" badge compares it against each update's releasedAt (see
+  // productUpdate.service.js) — one field per user rather than a seen-row per
+  // update.
+  lastSeenUpdatesAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization    Organization @relation(fields: [orgId], references: [id])
+  role            Role?        @relation(fields: [roleId], references: [id])
+  department      Department?  @relation(fields: [departmentId], references: [id])
+
+  documents       Document[]       @relation("UploadedDocuments")
+  versions        DocumentVersion[] @relation("VersionCreator")
+  comments        Comment[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  folders         Folder[]         @relation("FolderCreator")
+  workflows       ApprovalWorkflow[] @relation("WorkflowCreator")
+  approvalSteps   ApprovalStep[]   @relation("StepApprover")
+  signatures      UserSignature[]
+  signatureRequestsSent     SignatureRequest[] @relation("SignatureRequester")
+  signatureRequestsReceived SignatureRequest[] @relation("SignatureSigner")
+  sharedLinks     SharedLink[]
+  renewalActions  RenewalHistory[] @relation("RenewedBy")
+  reminderRecipients RenewalReminder[] @relation("ReminderRecipient")
+  visitorLogs     VisitorLog[]
+  visitorSessions VisitorSession[]
+  supportTicketsCreated SupportTicket[]      @relation("SupportTicketCreator")
+  supportTicketReplies  SupportTicketReply[] @relation("SupportTicketReplyAuthor")
+  // Company switcher: this identity can belong to several organisations, one
+  // Membership per org. `orgId`/`roleId`/`departmentId` above stay as the user's
+  // HOME org (backward compatible + the default landing org at login).
+  memberships     Membership[]
+
+  // NOTE: email is intentionally NOT unique. The same address may exist on more
+  // than one account (e.g. one person set up in several organisations). Enforcing
+  // @@unique([email]) here would require deleting those duplicate accounts before
+  // `prisma db push` could build the index (it fails with E11000 while any dup
+  // exists). Login resolves an account with findFirst({ where: { email } }); when
+  // an address is shared it returns whichever row the DB yields first.
+  @@index([email])
+  @@index([orgId])
+  @@map("users")
+}
+
+// A person's access to one organisation. The company switcher is built on these:
+// the User is the login, and each Membership grants that identity a role in one
+// company. Everyone gets one Membership today (their current org); belonging to a
+// second company is simply a second Membership row.
+model Membership {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String    @db.ObjectId
+  orgId        String    @db.ObjectId
+  // Role & department are per-organisation (a person can be org_admin in one
+  // company and an employee in another), so they live on the membership.
+  roleId       String?   @db.ObjectId
+  departmentId String?   @db.ObjectId
+  status       String    @default("active") // active | inactive
+  isDefault    Boolean   @default(false)    // the org shown at login (one per user)
+  lastActiveAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id])
+  organization Organization @relation(fields: [orgId], references: [id])
+  role         Role?        @relation(fields: [roleId], references: [id])
+  department   Department?  @relation(fields: [departmentId], references: [id])
+
+  @@unique([userId, orgId])
+  @@index([userId])
+  @@index([orgId])
+  @@map("memberships")
+}
+
+model Role {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  name        String
+  permissions Json     @default("[]")
+  isDefault   Boolean  @default(false)
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  users        User[]
+  memberships  Membership[]
+
+  @@unique([name, orgId])
+  @@index([orgId])
+  @@map("roles")
+}
+
+model Department {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  users        User[]
+  documents    Document[]
+  folders      Folder[]
+  memberships  Membership[]
+
+  @@unique([name, orgId])
+  @@index([orgId])
+  @@map("departments")
+}
+
+model Folder {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId        String   @db.ObjectId
+  name         String
+  parentId     String?  @db.ObjectId
+  departmentId String?  @db.ObjectId
+  createdBy    String   @db.ObjectId
+  // Secure Folders (Phase 1): when true, this folder is access-controlled — only
+  // the creator, org/super admins, and the users/roles granted in FolderAccess
+  // may see the folder or the documents inside it. New folders default to false.
+  // Nullable on purpose: MongoDB has no schema, so existing folder documents
+  // predate this field — a NON-null column would make Prisma throw on reading
+  // them. Nullable lets those old rows read as `null` (treated as "not
+  // restricted" everywhere), so no data backfill is required.
+  isRestricted Boolean? @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  parent       Folder?      @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children     Folder[]     @relation("FolderHierarchy")
+  department   Department?  @relation(fields: [departmentId], references: [id])
+  creator      User         @relation("FolderCreator", fields: [createdBy], references: [id])
+  documents    Document[]
+  accessEntries FolderAccess[]
+
+  @@index([orgId])
+  @@index([parentId])
+  @@map("folders")
+}
+
+// Secure Folders (Phase 1): a single access grant on a restricted folder. Each
+// row grants ONE subject (a specific user, or a whole role) the listed
+// capabilities on the folder and, by inheritance, on the documents inside it.
+//   • canView     → may see the folder + its documents (overrides the coarse
+//                   org/department visibility for docs in this folder)
+//   • canDownload → may download those documents (view is implied)
+// Edit rights are intentionally NOT part of Phase 1 — editing a document still
+// follows the existing uploader/admin/HR rule (canEditDocument).
+model FolderAccess {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  folderId    String   @db.ObjectId
+  // 'user' → subjectId is a User id; 'role' → subjectId is a Role id.
+  subjectType String
+  subjectId   String   @db.ObjectId
+  canView     Boolean  @default(true)
+  canDownload Boolean  @default(false)
+  // Phase 2: a folder grant can also confer edit on the folder's documents.
+  canEdit     Boolean  @default(false)
+  // Phase 4: delete is its own capability (was bundled with edit), and a grant
+  // can be time-limited — once `expiresAt` passes it is ignored (as if absent),
+  // so access auto-revokes with no cleanup job. `null` = permanent.
+  // canDelete is NULLABLE for the same MongoDB reason as isRestricted: existing
+  // rows predate this field, and Prisma errors reading a missing REQUIRED scalar
+  // (defaults apply on create, not read). Code treats null as false.
+  canDelete   Boolean?  @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  folder      Folder   @relation(fields: [folderId], references: [id])
+
+  // One grant per subject per folder — re-granting updates the same row.
+  @@unique([folderId, subjectType, subjectId])
+  @@index([folderId])
+  @@index([orgId])
+  @@map("folder_access")
+}
+
+model Category {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  name        String
+  description String?
+  parentId    String?  @db.ObjectId
+  // What this category classifies: "document" (the original document categories)
+  // or "policy" (the policy library). Nullable so existing rows (which predate
+  // it) read as document categories; code treats null as "document".
+  scope       String?  @default("document")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  parent       Category?    @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children     Category[]   @relation("CategoryHierarchy")
+  documents    Document[]
+
+  // Unique per (name, org, scope) so the SAME name can exist as both a document
+  // and a policy category.
+  @@unique([name, orgId, scope])
+  @@index([orgId])
+  @@map("categories")
+}
+
+model Tag {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  name        String
+  documentIds String[] @db.ObjectId
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  documents    Document[]   @relation(fields: [documentIds], references: [id])
+
+  @@unique([name, orgId])
+  @@index([orgId])
+  @@map("tags")
+}
+
+model Document {
+  id                  String    @id @default(auto()) @map("_id") @db.ObjectId
+  orgId               String    @db.ObjectId
+  title               String
+  description         String?
+  filePath            String
+  fileType            String
+  fileSize            Float
+  fileHash            String?
+  categoryId          String?   @db.ObjectId
+  folderId            String?   @db.ObjectId
+  uploadedBy          String    @db.ObjectId
+  departmentId        String?   @db.ObjectId
+  status              String    @default("active")
+  visibility          String    @default("organization") // private | department | organization
+
+  // Secure Folders/Documents (Phase 2): when true, this document is governed by
+  // its OWN access list (DocumentAccess) — overriding whatever its folder says.
+  // Nullable for the same MongoDB reason as Folder.isRestricted (existing docs
+  // predate the field). New documents default to false.
+  isRestricted        Boolean?  @default(false)
+
+  // Forms & Templates (Phase 1): when true, this document is a reusable form or
+  // template surfaced in the department-grouped Forms & Templates section. It's
+  // still an ordinary document (same storage / versions / visibility) — this is
+  // just a classification flag. Nullable for the same MongoDB reason as above.
+  isTemplate          Boolean?  @default(false)
+
+  // Controlled Delete: a reason is required when archiving a document, recorded
+  // here (and in the audit log) for accountability. Nullable — set on delete.
+  deleteReason        String?   @db.String
+  deletedAt           DateTime?
+  deletedById         String?   @db.ObjectId
+
+  // Expiry & Renewal fields
+  expiryDate          DateTime?
+  renewalDate         DateTime?
+  reminderDaysBefore  Int       @default(30)
+  isRenewable         Boolean   @default(false)
+  renewalStatus       String?
+
+  metadata            Json?
+  tagIds              String[]  @db.ObjectId
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  organization  Organization     @relation(fields: [orgId], references: [id])
+  category      Category?        @relation(fields: [categoryId], references: [id])
+  folder        Folder?          @relation(fields: [folderId], references: [id])
+  uploader      User             @relation("UploadedDocuments", fields: [uploadedBy], references: [id])
+  department    Department?      @relation(fields: [departmentId], references: [id])
+  tags          Tag[]            @relation(fields: [tagIds], references: [id])
+
+  versions      DocumentVersion[]
+  comments      Comment[]
+  workflows     ApprovalWorkflow[]
+  sharedLinks   SharedLink[]
+  signatureRequests SignatureRequest[]
+  renewalReminders  RenewalReminder[]
+  renewalHistory    RenewalHistory[]
+  accessEntries DocumentAccess[]
+
+  @@index([orgId])
+  @@index([status])
+  @@index([expiryDate])
+  @@index([folderId])
+  @@index([uploadedBy])
+  @@index([visibility])
+  @@map("documents")
+}
+
+// Secure Documents (Phase 2): a single access grant on a restricted document.
+// Mirrors FolderAccess but at the document level, and adds `canEdit`. A document
+// with `isRestricted = true` is governed SOLELY by these rows (plus its uploader
+// and admins), ignoring its folder's access list.
+//   • canView     → may open the document
+//   • canDownload → may download it (implies view)
+//   • canEdit     → may edit its fields / versions (implies view)
+//   • canDelete   → may delete it (implies view)
+//   • expiresAt   → the grant is ignored once this instant passes (null = permanent)
+model DocumentAccess {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  documentId  String   @db.ObjectId
+  subjectType String   // 'user' | 'role'
+  subjectId   String   @db.ObjectId
+  canView     Boolean  @default(true)
+  canDownload Boolean  @default(false)
+  canEdit     Boolean  @default(false)
+  // Nullable for the same MongoDB reason as FolderAccess.canDelete — existing
+  // rows predate it and Prisma errors reading a missing required scalar.
+  canDelete   Boolean?  @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  document    Document @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, subjectType, subjectId])
+  @@index([documentId])
+  @@index([orgId])
+  @@map("document_access")
+}
+
+model DocumentVersion {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  documentId         String    @db.ObjectId
+  versionNumber      Int
+  filePath           String
+  fileSize           Float
+  fileType           String?
+  changeNotes        String?
+  createdBy          String    @db.ObjectId
+  createdAt          DateTime  @default(now())
+  expiryDate             DateTime?
+  renewalDate            DateTime?
+  prevExpiryDate         DateTime?
+  prevRenewalDate        DateTime?
+
+  document Document @relation(fields: [documentId], references: [id])
+  creator  User     @relation("VersionCreator", fields: [createdBy], references: [id])
+
+  @@index([documentId])
+  @@map("document_versions")
+}
+
+// ─── EXPIRY & RENEWAL ───
+model RenewalReminder {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  orgId          String    @db.ObjectId
+  documentId     String    @db.ObjectId
+  reminderDate   DateTime
+  reminderType   String    @default("both")
+  isSent         Boolean   @default(false)
+  sentAt         DateTime?
+  recipientId    String    @db.ObjectId
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  document     Document     @relation(fields: [documentId], references: [id])
+  recipient    User         @relation("ReminderRecipient", fields: [recipientId], references: [id])
+
+  @@index([orgId])
+  @@index([documentId])
+  @@index([reminderDate])
+  @@map("renewal_reminders")
+}
+
+model RenewalHistory {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  documentId     String   @db.ObjectId
+  oldExpiryDate  DateTime?
+  newExpiryDate  DateTime
+  renewedBy      String   @db.ObjectId
+  renewalNotes   String?
+  createdAt      DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id])
+  renewer  User     @relation("RenewedBy", fields: [renewedBy], references: [id])
+
+  @@index([documentId])
+  @@map("renewal_history")
+}
+
+// ─── E-SIGNATURE ───
+model UserSignature {
+  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId             String   @db.ObjectId
+  name               String   @default("Signature")
+  signatureImagePath String
+  isDefault          Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("user_signatures")
+}
+
+model SignatureRequest {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  orgId              String    @db.ObjectId
+  documentId         String    @db.ObjectId
+  requestedBy        String    @db.ObjectId
+  signerUserId       String    @db.ObjectId
+  signaturePosition  Json
+  reason             String?
+  status             String    @default("pending")
+  signedFilePath     String?
+  signedAt           DateTime?
+  declineReason      String?
+  forwardedBy        String?   @db.ObjectId
+  forwardedFrom      String?   @db.ObjectId
+  forwardNote        String?
+  createdAt          DateTime  @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  document     Document     @relation(fields: [documentId], references: [id])
+  requester    User         @relation("SignatureRequester", fields: [requestedBy], references: [id])
+  signer       User         @relation("SignatureSigner", fields: [signerUserId], references: [id])
+
+  @@index([orgId])
+  @@index([documentId])
+  @@index([signerUserId])
+  @@map("signature_requests")
+}
+
+// ─── APPROVAL & COLLABORATION ───
+model ApprovalWorkflow {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId         String   @db.ObjectId
+  documentId    String   @db.ObjectId
+  workflowType  String   @default("sequential")
+  status        String   @default("pending")
+  createdBy     String   @db.ObjectId
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  organization Organization   @relation(fields: [orgId], references: [id])
+  document     Document       @relation(fields: [documentId], references: [id])
+  creator      User           @relation("WorkflowCreator", fields: [createdBy], references: [id])
+  steps        ApprovalStep[]
+
+  @@index([orgId])
+  @@index([documentId])
+  @@map("approval_workflows")
+}
+
+model ApprovalStep {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  workflowId  String    @db.ObjectId
+  approverId  String    @db.ObjectId
+  stepOrder   Int
+  status      String    @default("pending")
+  comments    String?
+  actedAt     DateTime?
+
+  workflow ApprovalWorkflow @relation(fields: [workflowId], references: [id])
+  approver User             @relation("StepApprover", fields: [approverId], references: [id])
+
+  @@index([workflowId])
+  @@map("approval_steps")
+}
+
+model Comment {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId      String   @db.ObjectId
+  documentId String   @db.ObjectId
+  userId     String   @db.ObjectId
+  content    String
+  parentId   String?  @db.ObjectId
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  document     Document     @relation(fields: [documentId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+  parent       Comment?     @relation("CommentThread", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replies      Comment[]    @relation("CommentThread")
+
+  @@index([orgId])
+  @@index([documentId])
+  @@map("comments")
+}
+
+// ─── NOTIFICATIONS & AUDIT ───
+model Notification {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId     String   @db.ObjectId
+  userId    String   @db.ObjectId
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([orgId])
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId      String?  @db.ObjectId
+  userId     String?  @db.ObjectId
+  action     String
+  entityType String
+  entityId   String?
+  ipAddress  String?
+  userAgent  String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  organization Organization? @relation(fields: [orgId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+
+  @@index([orgId])
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ─── VISITOR LOGS (Super-Admin analytics: page visits, navigation, journey) ───
+// One row per tracked client event (a page view, login, or logout). Distinct
+// from AuditLog, which records server-side API mutations. orgId/userId are
+// nullable so platform-level/anonymous events can still be stored.
+model VisitorLog {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId         String?  @db.ObjectId
+  userId        String?  @db.ObjectId
+  sessionId     String
+  eventType     String   // page_view | login | logout
+  path          String
+  pageTitle     String?
+  referrer      String?
+  durationMs    Int?     // time spent on the previous page (sent on next nav)
+  ipAddress     String?
+  userAgent     String?
+  browser       String?
+  os            String?
+  device        String?  // desktop | mobile | tablet
+  createdAt     DateTime @default(now())
+
+  organization  Organization? @relation(fields: [orgId], references: [id])
+  user          User?         @relation(fields: [userId], references: [id])
+
+  @@index([orgId])
+  @@index([userId])
+  @@index([sessionId])
+  @@index([eventType])
+  @@index([path])
+  @@index([createdAt])
+  @@map("visitor_logs")
+}
+
+// One row per browser session — aggregates a user's journey for session details
+// and "active session" stats. sessionId is generated client-side and unique.
+model VisitorSession {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  sessionId      String   @unique
+  orgId          String?  @db.ObjectId
+  userId         String?  @db.ObjectId
+  ipAddress      String?
+  userAgent      String?
+  browser        String?
+  os             String?
+  device         String?
+  pageCount      Int      @default(0)
+  startedAt      DateTime @default(now())
+  lastActivityAt DateTime @default(now())
+  endedAt        DateTime?
+
+  organization   Organization? @relation(fields: [orgId], references: [id])
+  user           User?         @relation(fields: [userId], references: [id])
+
+  @@index([orgId])
+  @@index([userId])
+  @@index([lastActivityAt])
+  @@map("visitor_sessions")
+}
+
+// ─── SHARING ───
+model SharedLink {
+  id                String    @id @default(auto()) @map("_id") @db.ObjectId
+  orgId             String    @db.ObjectId
+  documentId        String    @db.ObjectId
+  token             String    @unique
+  expiresAt         DateTime?
+  permissions       String    @default("view")
+  passwordHash      String?
+  isActive          Boolean   @default(true)
+  accessCount       Int       @default(0)
+  // Hashed identities (logged-in user id, else IP+user-agent) of viewers already
+  // counted, so a repeat/refresh view by the same viewer doesn't inflate the
+  // view count. Only genuinely new viewers increment accessCount.
+  viewedKeys        String[]  @default([])
+  createdBy         String    @db.ObjectId
+  createdAt         DateTime  @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  document     Document     @relation(fields: [documentId], references: [id])
+  creator      User         @relation(fields: [createdBy], references: [id])
+
+  @@index([orgId])
+  @@map("shared_links")
+}
+
+// ─── PLANS ───
+model Plan {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  key             String   @unique  // free | starter | professional | enterprise
+  name            String
+  description     String
+  monthlyPriceINR Float    @default(0)
+  yearlyPriceINR  Float    @default(0)
+  monthlyPriceUSD Float    @default(0)
+  yearlyPriceUSD  Float    @default(0)
+  features        String[] // ["Up to 5 Users", "10 GB Storage", ...]
+  maxUsers        Int?     // null = unlimited
+  maxStorageGB    Float?   // null = unlimited
+  isActive        Boolean  @default(true)
+  isPopular       Boolean  @default(false)
+  ctaLabel        String   @default("Get Started")
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("plans")
+}
+
+// ─── POLICY TEMPLATES ───
+model PolicyTemplate {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  name           String
+  description    String?
+  // Upload-based fields (null for editor-created templates)
+  fileName       String?
+  s3Key          String?
+  fileSize       Int?
+  // Editor-based fields (null for uploaded templates)
+  htmlContent    String?
+  templateSource String   @default("upload")   // "upload" | "editor"
+  isActive       Boolean  @default(true)
+  // Archive lifecycle (soft delete). `archivedAt != null` = archived/recoverable;
+  // permanent delete removes the row. Reason recorded for accountability.
+  archivedAt     DateTime?
+  deleteReason   String?
+  deletedById    String?  @db.ObjectId
+  createdById    String   @db.ObjectId
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("policy_templates")
+}
+
+// ─── ORG CUSTOM POLICIES ───
+model OrgPolicy {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId          String   @db.ObjectId
+  name           String
+  description    String?
+  // Policy Library: a topic category (e.g. HR, Finance, IT, Compliance) so the
+  // policy library is browsable/filterable by topic. Free string from a curated
+  // frontend list; nullable = "Uncategorised".
+  category       String?
+  // Upload-based (null for editor-created)
+  fileName       String?
+  s3Key          String?
+  fileSize       Int?
+  fileType       String?
+  // Editor-based (null for uploaded)
+  htmlContent    String?
+  templateSource String   @default("upload")   // "upload" | "editor"
+  uploadedById   String   @db.ObjectId
+  // ── Approval workflow ──
+  // status: draft | pending | published | rejected | archived. NULLABLE for the
+  // same MongoDB reason as other added fields — existing policies predate it; code
+  // treats null as "published". New policies start as "draft". "archived" = soft
+  // deleted (recoverable); permanent delete removes the row entirely.
+  status         String?    @default("draft")
+  // Controlled Delete — a reason is required to archive a policy (and again to
+  // permanently delete it); recorded here + in the audit log for accountability.
+  deleteReason   String?
+  deletedAt      DateTime?
+  deletedById    String?    @db.ObjectId
+  // Target departments for a published policy. Empty = the whole organisation.
+  departmentIds  String[]   @default([]) @db.ObjectId
+  // Employee Handbook: when `handbookSection` is set, this (published) policy is
+  // surfaced in the Employee Handbook under that section heading, ordered by
+  // `handbookOrder`. Null section = not part of the handbook. Nullable for the
+  // usual MongoDB reason (existing rows predate these fields).
+  handbookSection String?
+  handbookOrder   Int?      @default(0)
+  submittedById  String?    @db.ObjectId
+  submittedAt    DateTime?
+  reviewedById   String?    @db.ObjectId
+  reviewedAt     DateTime?
+  reviewNote     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId])
+  @@index([status])
+  @@map("org_policies")
+}
+
+// Employee Handbook read-acknowledgement — one row per (employee, handbook
+// policy). `acknowledgedVersion` stores the policy's updatedAt at the moment of
+// acknowledgement, so if the policy is later changed (updatedAt advances) the
+// acknowledgement is considered STALE and the employee is asked to re-confirm.
+// Scalar refs only (no relations) to keep the change self-contained.
+model HandbookAcknowledgement {
+  id                  String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId               String   @db.ObjectId
+  userId              String   @db.ObjectId
+  policyId            String   @db.ObjectId
+  acknowledgedVersion DateTime
+  acknowledgedAt      DateTime @default(now())
+
+  @@unique([userId, policyId])
+  @@index([orgId])
+  @@index([policyId])
+  @@map("handbook_acknowledgements")
+}
+
+// ─── CONTACT MESSAGES (marketing site contact form) ───
+model ContactMessage {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  email     String
+  phone     String?
+  subject   String?
+  message   String
+  status    String   @default("new")   // new | read
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("contact_messages")
+}
+
+// ─── ORG SETTINGS ───
+model OrgSetting {
+  id    String @id @default(auto()) @map("_id") @db.ObjectId
+  orgId String @db.ObjectId
+  key   String
+  value Json
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, key])
+  @@map("org_settings")
+}
+
+// ─── SMTP (Email delivery) — master-admin managed, single row ───
+model SmtpConfig {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  enabled        Boolean   @default(false)
+  host           String?
+  port           Int       @default(587)
+  secure         Boolean   @default(false)
+  username       String?
+  password       String?
+  fromEmail      String?
+  fromName       String?
+  lastVerifiedAt DateTime?
+  lastError      String?
+  updatedBy      String?   @db.ObjectId
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@map("smtp_config")
+}
+
+// ─── USAGE REPORT (scheduled email) — master-admin managed, single row ───
+model UsageReportConfig {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  enabled          Boolean   @default(false)
+  frequency        String    @default("weekly") // daily | weekly | monthly
+  sendHour         Int       @default(20) // 0-23, local to `timezone`
+  sendMinute       Int       @default(0)  // 0-59, local to `timezone`
+  timezone         String    @default("Asia/Kolkata")
+  sendPerCompany   Boolean   @default(true) // each org admin gets its own report
+  sendConsolidated Boolean   @default(true) // master gets all-companies report
+  extraRecipients  String[]  @default([]) // additional consolidated recipients
+  lastSentAt       DateTime?
+  lastRunKey       String? // de-dupe guard: e.g. "2026-05-30" / "2026-W22" / "2026-05"
+  updatedBy        String?   @db.ObjectId
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@map("usage_report_config")
+}
+
+// ─── ACTIVITY REMINDERS (nudge role-owners about unactioned items) ───
+model ActivityReminderConfig {
+  id                     String   @id @default(auto()) @map("_id") @db.ObjectId
+  enabled                Boolean  @default(false)
+  frequency              String   @default("daily") // daily | weekly
+  sendHour               Int      @default(20)
+  sendMinute             Int      @default(0)
+  timezone               String   @default("Asia/Kolkata")
+  firstReminderAfterDays Int      @default(2) // days of inactivity before first nudge
+  remindSignatures       Boolean  @default(true) // SignatureRequest pending → signer
+  remindApprovals        Boolean  @default(true) // ApprovalStep pending → approver
+  remindExpiry           Boolean  @default(true) // Document expiring → uploader
+  lastRunKey             String?
+  updatedBy              String?  @db.ObjectId
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@map("activity_reminder_config")
+}
+
+// Per-item de-dupe so each activity is reminded once per period and the thread
+// auto-stops when the item is acted on (no new rows once it leaves "pending").
+model ActivityReminderLog {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  activityType String // 'signature' | 'approval' | 'expiry'
+  entityId     String   @db.ObjectId
+  recipientId  String?  @db.ObjectId
+  periodKey    String // e.g. '2026-05-30' / '2026-W22'
+  sentAt       DateTime @default(now())
+
+  @@unique([activityType, entityId, periodKey])
+  @@index([entityId])
+  @@map("activity_reminder_log")
+}
+
+// ─── INACTIVITY REMINDERS (nudge dormant users + alert admin) ───
+model InactivityReminderConfig {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  enabled         Boolean  @default(false)
+  userAfterDays   Int      @default(7) // email the user after N inactive days
+  notifyAdmin     Boolean  @default(true)
+  adminAfterDays  Int      @default(30) // escalate to org super admin after M days (>= userAfterDays)
+  sendHour        Int      @default(9) // daily cron hour, local to timezone
+  sendMinute      Int      @default(0)  // 0-59, local to timezone
+  timezone        String   @default("Asia/Kolkata")
+  lastRunKey      String?
+  updatedBy       String?  @db.ObjectId
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("inactivity_reminder_config")
+}
+
+// De-dupe so each user gets ONE user-nudge and ONE admin-alert per dormancy
+// spell. Cleared (rows ignored) once the user logs in again — a fresh lastLogin
+// pushes them back under the threshold so they're skipped, and a new spell uses
+// a new stageKey derived from the lastLogin timestamp.
+model InactivityReminderLog {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  stage     String // 'user' | 'admin'
+  spellKey  String // derived from the user's lastLogin so a new dormancy = new key
+  sentAt    DateTime @default(now())
+
+  @@unique([userId, stage, spellKey])
+  @@index([userId])
+  @@map("inactivity_reminder_log")
+}
+
+// ─── COUNTRY-WISE PACKAGES (per-country pricing; features stay global) ───
+// Only PRICE + CURRENCY vary by country. Feature set/limits always come from
+// the global Plan definitions. One row may be the isDefault USD fallback.
+model CountryPackage {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  countryCode String   @unique // ISO-2 uppercase, e.g. "IN", "US", "AE"
+  countryName String
+  currency    String   @default("USD")
+  isDefault   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  prices      Json     // { "free": {"monthly":0,"yearly":0}, "starter": {...}, ... }
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("country_packages")
+}
+
+// ─── EMAIL LOGS (every outbound email attempt) ───
+model EmailLog {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  to        String
+  subject   String
+  category  String   @default("General") // Org Action | Invoice | Reminder | ...
+  status    String   @default("sent") // sent | skipped | failed
+  error     String? // failure / skip reason
+  orgId     String?  @db.ObjectId
+  orgName   String?
+  source    String? // 'database' | 'env' (which SMTP config sent it)
+  from      String? // rendered "From" header used for the send
+  body      String? // rendered HTML body (for the preview modal)
+  smtpResponse String? // provider message-id / response for sent mail
+  context   Json? // extra metadata (e.g. { smtpSource: 'db' })
+  createdAt DateTime @default(now())
+
+  @@index([status])
+  @@index([category])
+  @@index([createdAt])
+  @@index([orgId])
+  @@map("email_logs")
+}
+
+// ─── SUPPORT TICKETS (org admins raise; master admin responds) ───
+model SupportTicket {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  orgId       String   @db.ObjectId
+  userId      String   @db.ObjectId         // creator (org admin)
+  subject     String
+  description String
+  category    String   @default("general")  // general | technical | billing | feature_request | other
+  priority    String   @default("medium")   // low | medium | high | urgent
+  status      String   @default("open")      // open | in_progress | resolved | closed
+  // Optional file attachments (screenshots/images/docs) — array of
+  // { name, key, size, type }. Files live in S3; `key` is the object key.
+  attachments Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  resolvedAt  DateTime?
+
+  organization Organization         @relation(fields: [orgId], references: [id])
+  creator      User                 @relation("SupportTicketCreator", fields: [userId], references: [id])
+  replies      SupportTicketReply[]
+
+  @@index([orgId])
+  @@index([status])
+  @@index([priority])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketReply {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId   String   @db.ObjectId
+  authorId   String   @db.ObjectId
+  authorRole String   // 'org' | 'master' — who posted the reply (for thread styling)
+  message    String
+  attachments Json?    // optional [{ name, key, size, type }] like the ticket
+  createdAt  DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User          @relation("SupportTicketReplyAuthor", fields: [authorId], references: [id])
+
+  @@index([ticketId])
+  @@map("support_ticket_replies")
+}
+
+// Latest Updates — the platform changelog written by Master Admin. `createdById`
+// stores the author's id without a formal relation (the feed never joins the
+// author), and `isPublished` gates drafts (admin-only) from the public feed.
+// The per-user "New" badge uses User.lastSeenUpdatesAt vs releasedAt.
+model ProductUpdate {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  version     String?
+  title       String
+  summary     String?
+  description String?
+  category    String   @default("Feature") // Feature | Improvement | Fix | Security
+  isPublished Boolean  @default(false)
+  releasedAt  DateTime @default(now())
+  createdById String?  @db.ObjectId
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, releasedAt])
+  @@map("product_updates")
+}
+
+// ============================================================================
+// SoftwareWatch data gateway — read-only cross-tenant analytics API.
+// These four collections are SELF-CONTAINED: they hold no relations into any
+// product model, so the gateway can be added or removed without touching the
+// rest of the schema. See docs/software-watch/.
+// ============================================================================
+
+// An external data platform allowed to pull this product's data.
+model SwConsumer {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  enabled   Boolean  @default(true)
+  createdBy String?  @db.ObjectId // platform-admin user id (no relation — additive)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("sw_consumers")
+}
+
+// A scoped API key belonging to a consumer. Only the SHA-256 hash is stored; the
+// raw key is revealed exactly once at creation. `keyHash` is stripped in toJSON.
+model SwKey {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  consumerId String    @db.ObjectId
+  label      String
+  keyHash    String    @unique // sha256(rawKey)
+  keyPrefix  String            // e.g. "sw_live_"
+  last4      String
+  scopes     String[]  @default([]) // ["*"] | ["domain"] | ["domain/resource"]
+  allowedIps String[]  @default([]) // empty = any IP; else IP/CIDR allow-list
+  enabled    Boolean   @default(true)
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  usageCount Int       @default(0)
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([consumerId])
+  @@map("sw_keys")
+}
+
+// Append-only request log for the gateway.
+model SwAccessLog {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  keyId      String?  @db.ObjectId
+  consumerId String?  @db.ObjectId
+  method     String
+  path       String
+  status     Int
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("sw_access_log")
+}
+
+// Durable per-tenant + platform metric history. dimension = tenant id or 'platform'.
+model SwRollup {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  metric      String
+  dimension   String
+  period      String   // e.g. "2026-07"
+  granularity String   @default("month")
+  value       Float
+  computedAt  DateTime @default(now())
+
+  @@unique([metric, dimension, period, granularity])
+  @@index([metric])
+  @@map("sw_rollups")
+}
+
+// ── Lead generation (platform-level, Master Admin only) ──────────────────────
+// A LeadConnector is a configured inbound source (Meta / Google / website /
+// webhook / n8n). Each has an unguessable token that forms its public ingest
+// URL and an optional encrypted shared secret. A Lead is a prospective customer
+// for the platform itself; it keeps the raw payload so a provider renaming its
+// fields never loses data.
+model LeadConnector {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  type       String    // website | webhook | n8n | meta | google
+  name       String
+  enabled    Boolean   @default(true)
+  token      String    @unique
+  secret     String?   // encrypted shared secret (X-Lead-Secret); null = none
+  leadCount  Int       @default(0)
+  lastLeadAt DateTime?
+  leads      Lead[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@map("lead_connectors")
+}
+
+model Lead {
+  id          String         @id @default(auto()) @map("_id") @db.ObjectId
+  name        String?
+  email       String?
+  phone       String?
+  company     String?
+  message     String?
+  campaign    String?
+  source      String         // connector type, or "website" for first-party form
+  status      String         @default("new") // new | contacted | qualified | converted | lost
+  notes       String?
+  connectorId String?        @db.ObjectId
+  connector   LeadConnector? @relation(fields: [connectorId], references: [id])
+  raw         Json?          // raw provider payload, verbatim
+  ipAddress   String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status, createdAt])
+  @@index([source])
+  @@map("leads")
+}
+
+/// Platform-wide outbound email providers, tried in `priority` order with
+/// automatic failover. Master Admin only — there is no orgId; these credentials
+/// send mail for the whole platform. `password` is stored encrypted.
+model EmailProvider {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  type           String    @default("smtp") // smtp | brevo | postmark | ses | sendgrid
+  name           String
+  enabled        Boolean   @default(true)
+  priority       Int       @default(100) // lower = tried first
+  host           String
+  port           Int       @default(587)
+  secure         Boolean   @default(false)
+  username       String?
+  password       String? // encrypted at rest
+  fromEmail      String?
+  fromName       String?
+  lastUsedAt     DateTime?
+  lastError      String?
+  lastErrorAt    DateTime?
+  lastVerifiedAt DateTime?
+  sentCount      Int       @default(0)
+  failCount      Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([enabled, priority])
+  @@map("email_providers")
+}

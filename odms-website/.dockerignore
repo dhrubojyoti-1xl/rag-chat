@@ -1,0 +1,14 @@
+node_modules
+.next
+out
+.git
+.gitignore
+*.md
+.claude
+# NOTE: do NOT ignore .env / .env.production — Next.js bakes NEXT_PUBLIC_* at
+# BUILD time, so the env file created by the host (e.g. EasyPanel "Create .env
+# file") must be in the build context. Only the local dev override is ignored.
+.env.local
+.env.*.local
+Dockerfile
+docker-compose.yml

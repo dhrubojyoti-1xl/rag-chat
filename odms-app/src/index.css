@@ -1,0 +1,936 @@
+@import 'antd/dist/reset.css';
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Appearance tokens for the surfaces AntD does NOT own — the document body,
+   scrollbars, and the handful of hand-rolled utility classes further down.
+   AntD components repaint themselves from the algorithm in
+   ThemedConfigProvider; these exist so the page around them matches.
+   `--app-color-primary` is written by themeStore (and by the pre-paint script
+   in index.html) from the chosen dashboard colour. */
+:root {
+  /* Single source of truth for the UI typeface. `body` uses it below and
+     ThemedConfigProvider feeds the same variable to AntD's fontFamily token,
+     so app chrome and AntD components can never drift onto different fonts.
+     Stack matches sop-app. Inter itself is loaded in index.html. */
+  --app-font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  --app-bg: #f5f5f5;
+  --app-scroll-track: #f1f1f1;
+  --app-scroll-thumb: #c1c1c1;
+  --app-scroll-thumb-hover: #a8a8a8;
+  --app-divider: #f0f0f0;
+  --app-row-highlight: #f0f7ff;
+  --app-option-active: #e6f4ff;
+  --app-color-primary: #1890ff;
+
+  /* Sidebar. It is a permanently dark rail, so it does NOT flip with the
+     theme the way the rest of the chrome does — it is black in BOTH modes.
+     Light mode used to be slate (#1e293b / hover #283548); it now matches the
+     dark-mode rail so the chrome reads the same either way. The dark block
+     below still sets these explicitly rather than relying on inheritance, so
+     the two rails stay independently adjustable. */
+  --app-sidebar-bg: #000000;
+  --app-sidebar-hover: #1a1a1a;
+
+  /* Dashboard stat cards. Light mode keeps the plain white card it always
+     had — only the dark-mode block below turns them into the gradient. */
+  --app-stat-bg: #ffffff;
+  --app-stat-border: #f0f0f0;
+  --app-stat-value: #262626;
+
+  /* Header strip on the dashboard's hand-rolled list "tables" (the USER /
+     ACTION / MODULE / … row), and the subtle filled surfaces beside them
+     (progress tracks, inset panels). */
+  --app-table-head-bg: #fafafa;
+  --app-surface-subtle: #f5f5f5;
+
+  /* Tinted informational panels (e.g. Broadcast → "About Broadcasting") and
+     the soft body text inside them. */
+  --app-panel-subtle-bg: #f9f9f9;
+  --app-muted-text: #595959;
+}
+
+:root[data-theme='dark'] {
+  --app-bg: #141414;
+  --app-scroll-track: #1f1f1f;
+  --app-scroll-thumb: #434343;
+  --app-scroll-thumb-hover: #5a5a5a;
+  --app-divider: #303030;
+  /* Tinted rows/options have to be DARKER than the surface in dark mode — the
+     light-mode values are near-white and would flare against a #141414 page. */
+  --app-row-highlight: #111b26;
+  --app-option-active: #15263b;
+
+  /* Black rail. Matches AntD's dark `colorBgLayout`, so the sidebar reads as
+     the layer BENEATH the #141414 content surface. */
+  --app-sidebar-bg: #000000;
+  --app-sidebar-hover: #1a1a1a;
+
+  /* Black → dark-grey gradient on the stat cards, with a border light enough
+     to separate the black corner from the page behind it. */
+  /* Flat dark grey. Sits at the top of the dark elevation ladder:
+     sidebar #000 → page #141414 → list header #1f1f1f → stat card #2a2a2a,
+     so each surface reads as a distinct layer instead of one flat black. */
+  --app-stat-bg: #2a2a2a;
+  --app-stat-border: #3a3a3a;
+  --app-stat-value: #ffffff;
+
+  --app-table-head-bg: #1f1f1f;
+  --app-surface-subtle: #262626;
+
+  --app-panel-subtle-bg: #2a2a2a;
+  --app-muted-text: rgba(255, 255, 255, 0.85);
+}
+
+body {
+  font-family: var(--app-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: var(--app-bg);
+}
+
+/* Auth shell (Login / Register / Select Company / Forgot Password) backdrop.
+   Light mode stays the flat neutral every standalone auth/payment page has
+   always used. Dark mode gets the glossy black → dark-grey treatment — a
+   light-grey ambient glow centred behind where the card sits (50% 58%,
+   matching the card's actual vertical centre under the logo block, not the
+   page's), a soft top sheen, and the dot grid for texture, all over a
+   diagonal charcoal gradient. */
+.auth-shell {
+  background: #f0f2f5;
+}
+
+:root[data-theme='dark'] .auth-shell {
+  background:
+    radial-gradient(ellipse 900px 620px at 50% 58%, rgba(210, 210, 220, 0.22), transparent 70%),
+    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.06), transparent 55%),
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.035) 1px, transparent 0),
+    linear-gradient(160deg, #000000 0%, #16171a 45%, #232427 70%, #000000 100%);
+  background-size: auto, auto, 22px 22px, auto;
+}
+
+/* The Sign In / Register / Select Company card itself, sitting on top of
+   .auth-shell. Light mode is untouched (AntD's default white card). Dark
+   mode gets its own glossy black → dark-grey gradient — a soft top-left
+   sheen over a diagonal charcoal fade to near-black — plus a faint border
+   so the card still reads as its own surface against the (also dark)
+   shell behind it. No !important: AntD's card rule is a zero-specificity
+   `:where()`, so a plain class selector already outranks it (see
+   .panel-card above for the same trick). */
+:root[data-theme='dark'] .auth-card {
+  background:
+    radial-gradient(circle at 25% 0%, rgba(255, 255, 255, 0.07), transparent 60%),
+    linear-gradient(155deg, #1c1d21 0%, #131417 50%, #000000 100%);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 40px -16px rgba(0, 0, 0, 0.65);
+}
+:root[data-theme='dark'] .auth-card .ant-card-body {
+  background: transparent;
+}
+
+/* Login form's email-field icon. Light mode keeps the accent colour
+   (var(--app-color-primary)) set inline on the icon; dark mode overrides it
+   to white so it doesn't disappear against the glossy black card. Needs
+   !important because it's fighting an inline style, which otherwise wins
+   over any plain class rule. */
+:root[data-theme='dark'] .auth-input-icon {
+  color: #ffffff !important;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--app-scroll-track);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--app-scroll-thumb);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scroll-thumb-hover);
+}
+
+/* Constrained textarea resize */
+textarea.constrained-textarea,
+.constrained-textarea textarea {
+  resize: vertical !important;
+  min-height: 80px !important;
+  max-height: 210px !important;
+  overflow: auto !important;
+}
+
+/* DatePicker calendar icon pointer cursor */
+.ant-picker,
+.ant-picker-suffix,
+.ant-picker .ant-picker-suffix,
+.ant-picker .ant-picker-icon {
+  cursor: pointer !important;
+}
+
+/* Select dropdown arrow pointer cursor */
+.ant-select,
+.ant-select .ant-select-arrow,
+.ant-select .ant-select-selector,
+.ant-select .ant-select-clear {
+  cursor: pointer !important;
+}
+
+/* Dropdown trigger pointer cursor */
+.ant-dropdown-trigger,
+.ant-dropdown-trigger * {
+  cursor: pointer !important;
+}
+
+/* Breadcrumb clickable crumbs — force pointer cursor on every anchor
+   inside a Breadcrumb. AntD's default sometimes leaves the cursor as the
+   parent's default (arrow) when the link points at the current URL, which
+   made the "Documents" crumb feel dead on the /documents page. Also cover
+   the child span AntD wraps items in. */
+.ant-breadcrumb a,
+.ant-breadcrumb a *,
+.ant-breadcrumb-link a,
+.ant-breadcrumb-link a * {
+  cursor: pointer !important;
+}
+/* And a NON-link crumb (usually the last one — the current page) stays
+   as an arrow, so users don't hover it expecting navigation. */
+.ant-breadcrumb > ol > li:last-child .ant-breadcrumb-link,
+.ant-breadcrumb > ol > li:last-child .ant-breadcrumb-link * {
+  cursor: default !important;
+}
+
+/* Document detail action buttons hover effects */
+.doc-action-btn {
+  transition: all 0.3s ease !important;
+}
+
+.doc-action-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important;
+}
+
+.doc-action-btn-back {
+  color: #595959 !important;
+  border-color: #d9d9d9 !important;
+}
+
+.doc-action-btn-back:hover {
+  color: #262626 !important;
+  background-color: #f5f5f5 !important;
+  border-color: #8c8c8c !important;
+}
+
+.doc-action-btn-primary:hover {
+  background-color: #0958d9 !important;
+  border-color: #0958d9 !important;
+}
+
+.doc-action-btn-signature {
+  color: #722ed1 !important;
+  border-color: #722ed1 !important;
+}
+
+.doc-action-btn-signature:hover {
+  color: #fff !important;
+  background-color: #722ed1 !important;
+  border-color: #722ed1 !important;
+}
+
+.doc-action-btn-edit {
+  color: #722ed1 !important;
+  border-color: #722ed1 !important;
+}
+
+.doc-action-btn-edit:hover {
+  color: #fff !important;
+  background-color: #722ed1 !important;
+  border-color: #722ed1 !important;
+}
+
+.doc-action-btn-delete:hover {
+  color: #fff !important;
+  background-color: #ff4d4f !important;
+  border-color: #ff4d4f !important;
+}
+
+/* Table column headers should never wrap onto a second line. If the
+   font size (Font Size switcher: Small / Medium / Large) makes the label
+   too long, users get a clean horizontal scroll — the same table's
+   `scroll.x` is set — rather than a broken "Typ / e" or "Categor / y"
+   wrap that overlaps the filter/sort icons. Applied to every AntD
+   table across the app for consistency. */
+.ant-table-thead > tr > th {
+  white-space: nowrap;
+}
+
+/* Tooltip content width cap + hard wrap. AntD v5 does define a default 250px
+   cap, but only through a zero-specificity `:where()` rule, and the inner
+   bubble merely soft-wraps (`word-wrap: break-word`). So a long value surfaced
+   via <Text ellipsis={{ tooltip }}> (a long department/category description, a
+   document title, a support-ticket subject) — especially an unbroken run of
+   characters with no spaces — can escape the soft cap and stretch the bubble
+   across the page. This rule pins a definite readable width (real class
+   specificity, so it actually holds) and forces long/unbroken strings to break
+   and wrap inside it. Applied app-wide so every tooltip behaves consistently.
+
+   The cap sits on the overlay root (not the inner bubble) so a tooltip that
+   deliberately needs to be wider can still override it with an inline
+   `overlayStyle={{ maxWidth }}` — inline styles beat this class rule (see the
+   420px document-title / change-note tooltips in DocumentList/DocumentDetail). */
+.ant-tooltip {
+  max-width: 320px;
+}
+.ant-tooltip .ant-tooltip-inner {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Folder tree compact spacing - uniform switcher width */
+.ant-tree .ant-tree-switcher {
+  width: 20px !important;
+  min-width: 20px !important;
+}
+
+/* Folder tree (Documents sidebar): lay each row out as a flex line so a long
+   folder name truncates to the available width while the rename/delete icons
+   stay pinned and visible. Without this the fixed-width name + icons overflow
+   the narrow sidebar column and get clipped by the card — which looked fine on
+   wide screens but cut off on smaller/zoomed ones (inconsistent, non-responsive). */
+.folder-tree .ant-tree-node-content-wrapper {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.folder-tree .ant-tree-node-content-wrapper .ant-tree-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Compact drag & drop upload zone */
+.compact-dragger .ant-upload {
+  padding: 4px 0 !important;
+}
+.compact-dragger .ant-upload-drag {
+  padding: 0 !important;
+}
+.compact-dragger.ant-upload-wrapper .ant-upload-drag {
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+/* Form validation error spacing - add margin below error messages */
+.ant-form-item .ant-form-item-explain {
+  margin-bottom: 8px;
+}
+
+/* Forgot password link hover effect */
+.forgot-password-link {
+  color: #8c8c8c;
+  transition: color 0.3s, text-decoration 0.3s;
+}
+.forgot-password-link:hover {
+  color: var(--app-color-primary);
+  text-decoration: underline;
+}
+
+/* My Signatures card — suppress Ant's internal 1px dividers so the outer ring
+   is the only visible frame. Without these the border appears uneven because
+   cover→body and body→actions have their own #f0f0f0 horizontal lines. */
+.signature-card .ant-card-cover {
+  border-bottom: none !important;
+}
+.signature-card .ant-card-actions {
+  border-top: 1px solid var(--app-divider);
+}
+.signature-card .ant-card-body {
+  border-top: none !important;
+}
+/* Ant Design makes the WHOLE action cell a pointer; restrict the hand cursor to
+   just the clickable icon buttons (the empty space stays a normal cursor). */
+.signature-card .ant-card-actions > li > span {
+  cursor: default;
+}
+.signature-card .ant-card-actions .ant-btn:not(:disabled) {
+  cursor: pointer;
+}
+
+/* ── Accessibility text-size opt-out ──
+   The header Font Size control scales the whole UI via the root font-size.
+   User-TYPED content (note/description textareas, rich-text editor body)
+   should stay at its original size, so pin those to a fixed pixel size.
+   Add the `.preserve-text-size` class to any element that must not scale. */
+.preserve-text-size,
+textarea.ant-input,
+.ant-input-textarea textarea {
+  font-size: 14px;
+}
+
+/* Dashboard stat cards in DARK MODE only.
+   The card background/border/value colour come from the --app-stat-* variables
+   (set inline in AdminDashboard so they beat AntD's own card background). This
+   block only has to handle the two AntD <Text type="secondary"> lines, whose
+   colour comes from AntD's stylesheet rather than an inline style.
+   The label and sub-label are lifted to near-white — kept at 0.85 / 0.65 alpha
+   rather than flat #fff so the value → label → sub hierarchy survives; three
+   lines of identical pure white would flatten the card. */
+:root[data-theme='dark'] .stat-card .ant-typography {
+  color: rgba(255, 255, 255, 0.85);
+}
+:root[data-theme='dark'] .stat-card .ant-card-body .ant-typography:last-child,
+:root[data-theme='dark'] .stat-card .stat-card-sub .ant-typography {
+  color: rgba(255, 255, 255, 0.65);
+}
+/* Icon tile inside the dashboard stat cards, DARK MODE only.
+   Light mode keeps each card's pastel tint (card.bg, set inline in
+   AdminDashboard); in dark mode every tile goes flat white so the coloured
+   glyph reads as a bright chip against the dark-grey card rather than a muddy
+   pastel square. `!important` because that tint is an inline style — same
+   reason the Statistic prefix icons further down need it. */
+:root[data-theme='dark'] .stat-card-icon {
+  background: #ffffff !important;
+}
+/* Platform Analytics stat cards (PlatformAnalytics.jsx) build their icon from
+   an AntD <Statistic prefix>, which renders as a bare coloured glyph with no
+   tile of its own. In DARK MODE only, wrap that prefix in the same small white
+   rounded box the hand-rolled cards use, so both dashboards read alike.
+   The glyph keeps its semantic colour: valueStyle paints .ant-statistic-content
+   and the prefix inherits it, so blue/green/purple/orange survive on the white.
+   Light mode is untouched — a white box on a white card would be invisible. */
+:root[data-theme='dark'] .analytics-stat .ant-statistic-content {
+  display: flex;
+  align-items: center;
+}
+:root[data-theme='dark'] .analytics-stat .ant-statistic-content-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  margin-inline-end: 10px;
+}
+:root[data-theme='dark'] .analytics-stat .ant-statistic-content-prefix .anticon {
+  font-size: 18px;
+}
+/* ...and whiten the VALUE beside that tile, dark mode only. Deliberately NOT
+   the shared `dark-stat-value-white` class: that one paints
+   `.ant-statistic-content *`, which would whiten the prefix glyph too and
+   leave it invisible inside the white box above. Targeting the value element
+   directly keeps the icon on its semantic colour.
+   No `!important` needed here, unlike `dark-stat-value-white`: AntD puts
+   `valueStyle` on the PARENT .ant-statistic-content, so the value only
+   INHERITS that colour — and any direct rule beats inheritance. */
+:root[data-theme='dark'] .analytics-stat .ant-statistic-content-value,
+:root[data-theme='dark'] .analytics-stat .ant-statistic-content-suffix {
+  color: #ffffff;
+}
+/* AntD paints the body surface on some Card variants — keep it transparent so
+   the card root's own background is what shows through. */
+:root[data-theme='dark'] .stat-card .ant-card-body {
+  background: transparent;
+}
+/* Cards built from <Statistic> (Refer & Earn) rather than hand-rolled markup.
+   AntD gives the title its dim secondary colour and the value its own token,
+   neither of which reads well on the dark-grey card — lift both to white, with
+   the title held slightly back so label → value hierarchy survives. Title is
+   also bumped one step larger and bold, same treatment as `.dark-stat-text`
+   — `calc(var(--ant-font-size) + 1px)` so it rides on top of the header's
+   Compact / Medium / Large text-size setting instead of pinning the title. */
+:root[data-theme='dark'] .stat-card .ant-statistic-title {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: calc(var(--ant-font-size, 14px) + 1px);
+  font-weight: 700;
+}
+:root[data-theme='dark'] .stat-card .ant-statistic-content {
+  color: #ffffff;
+}
+/* Gradient variant. A separate class rather than a change to --app-stat-bg,
+   because the dashboard's four stat cards were deliberately set to FLAT dark
+   grey — switching the shared variable to a gradient would silently undo that.
+   Opt in per card with className="stat-card stat-card-gradient". */
+:root[data-theme='dark'] .stat-card-gradient {
+  /* 180deg = straight top-to-bottom. */
+  background: linear-gradient(180deg, #000000 0%, #2e2e2e 100%) !important;
+}
+/* Statistic prefix icons carry per-metric semantic colours inline (amber /
+   green / purple). Inline styles outrank any class rule, so `!important` is
+   what it takes to neutralise them — scoped to dark mode and to this card
+   only, so the light-mode colour coding is untouched.
+   The :not() lets a card opt out by taking one of the `stat-value-*` colour
+   modifiers below. Without it this rule is more specific than those, so the
+   number would take the colour while the icon stayed stubbornly white. */
+:root[data-theme='dark']
+  .stat-card:not([class*='stat-value-'])
+  .ant-statistic-content
+  .anticon {
+  color: #ffffff !important;
+}
+
+/* Reusable: white Statistic text on a card in DARK MODE only.
+   AntD renders the Statistic title and any secondary <Text> under it in a dim
+   grey that is hard to read on a dark card. Add `dark-stat-text` to the Card.
+   Note this does NOT touch the Statistic VALUE — those carry deliberate
+   per-metric colours (revenue green, orgs purple, …) set inline, which stay.
+   Used by Platform Analytics and the Revenue Dashboard KPI cards. Title is
+   also bumped one step larger and bold — `calc(var(--ant-font-size) + 1px)`
+   rather than a literal 15px so it rides on top of the header's Compact /
+   Medium / Large text-size setting instead of pinning the title. */
+:root[data-theme='dark'] .dark-stat-text .ant-statistic-title,
+:root[data-theme='dark'] .dark-stat-text .ant-typography {
+  color: #ffffff;
+}
+:root[data-theme='dark'] .dark-stat-text .ant-statistic-title {
+  font-size: calc(var(--ant-font-size, 14px) + 1px);
+  font-weight: 700;
+}
+
+/* Opt-in modifiers: colour a Statistic value + its prefix/suffix icon in dark
+   mode only. The value and the icon both inherit from .ant-statistic-content,
+   so colouring that one element covers the figure and the glyph beside it.
+   Use ONE of these per card — including .dark-stat-value-white, which is the
+   same idea with white.
+   `!important` on all of them because some cards set their colour inline via
+   <Statistic valueStyle>, which outranks a plain class rule; without it a
+   modifier would work on some cards and silently do nothing on others. */
+:root[data-theme='dark'] .stat-value-orange .ant-statistic-content,
+:root[data-theme='dark'] .stat-value-orange .ant-statistic-content * {
+  color: #fa8c16 !important;
+}
+:root[data-theme='dark'] .stat-value-green .ant-statistic-content,
+:root[data-theme='dark'] .stat-value-green .ant-statistic-content * {
+  color: #52c41a !important;
+}
+:root[data-theme='dark'] .stat-value-blue .ant-statistic-content,
+:root[data-theme='dark'] .stat-value-blue .ant-statistic-content * {
+  color: #1890ff !important;
+}
+:root[data-theme='dark'] .stat-value-purple .ant-statistic-content,
+:root[data-theme='dark'] .stat-value-purple .ant-statistic-content * {
+  color: #722ed1 !important;
+}
+:root[data-theme='dark'] .stat-value-grey .ant-statistic-content,
+:root[data-theme='dark'] .stat-value-grey .ant-statistic-content * {
+  color: #8c8c8c !important;
+}
+
+/* Opt-in modifier: blue an individual icon in dark mode only, WITHOUT
+   touching the Statistic value next to it (unlike .stat-value-blue above,
+   which deliberately colours both). Put this directly on the icon, not the
+   Card — e.g. the Referrals "Void" card's StopOutlined, which stays neutral
+   grey in light mode but reads as an active/blue glyph in dark. `!important`
+   for the same reason as the value modifiers: it's overriding an inline
+   `style` color set on the icon itself. */
+:root[data-theme='dark'] .dark-icon-blue {
+  color: #1890ff !important;
+}
+
+/* Opt-in modifier: whiten an individual icon in dark mode only. Same idea as
+   `.dark-icon-blue` above, inverted — for accent-coloured icons that sit
+   directly on a card (not inside a Statistic) and would otherwise stay a
+   hard-to-read saturated colour against the dark surface, e.g. SMTP
+   Settings' header MailOutlined. `!important` overrides the inline `style`
+   colour set on the icon itself. */
+:root[data-theme='dark'] .dark-icon-white {
+  color: #ffffff !important;
+}
+
+/* AntD's static `message.*` toasts (message.success/error/…) are rendered
+   through a singleton outside the React tree ThemedConfigProvider controls,
+   so they never pick up the dark algorithm and stay a plain white pill even
+   when the whole app is dark. This is a page-global fix (the toast portal
+   isn't scoped to any one page) rather than a per-call one — every
+   `message.*` call across the app benefits, not just this one. The proper
+   fix is migrating every static `message.*` call to `App.useApp()`'s themed
+   instance; this CSS override is the pragmatic stand-in for the ~64 files
+   that don't do that yet.
+   `!important` because AntD's own rule for this surface carries a CSS-in-JS
+   hashed class of equal-or-higher specificity. */
+:root[data-theme='dark'] .ant-message-notice-content {
+  background: var(--app-stat-bg, #2a2a2a) !important;
+  color: rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5) !important;
+}
+:root[data-theme='dark'] .ant-message-notice-content .ant-message-custom-content {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+/* Opt-in modifier: also whiten the Statistic VALUE and its prefix icon in dark
+   mode. Separate from `dark-stat-text` because that one deliberately leaves
+   per-metric colours alone — this is for cards where the colour coding isn't
+   wanted. Currently used by the Invoices KPI cards.
+   `!important` is required: the values set their colour inline, via
+   `valueStyle` on <Statistic> or a style prop on hand-rolled markup, and
+   inline beats any class rule. The descendant selectors cover both the real
+   AntD prefix wrapper and a bare icon dropped straight into the content. */
+:root[data-theme='dark'] .dark-stat-value-white .ant-statistic-content,
+:root[data-theme='dark'] .dark-stat-value-white .ant-statistic-content * {
+  color: #ffffff !important;
+}
+
+/* Bare icon sitting inside a hand-rolled .ant-statistic-content (Invoices →
+   TOTAL PAID). Because that markup isn't a real AntD <Statistic>, AntD's
+   scoped rules don't reach it and the icon inherits the page's 14px instead of
+   the 24px its siblings get. +14px puts it at 28px — level with the other two
+   KPI icons (24px) and then a further 4px up, as requested.
+   Expressed against --ant-font-size so it keeps tracking the header's
+   Compact / Medium / Large setting rather than being pinned at 28px. */
+:root[data-theme='dark'] .stat-inline-icon {
+  font-size: calc(var(--ant-font-size, 14px) + 14px);
+}
+/* …and drop that icon + its value 4px down as a pair. `position: relative` +
+   `top` shifts them without affecting layout, so the card's height and the
+   TOTAL PAID label above stay exactly where they are. */
+:root[data-theme='dark'] .stat-inline-content {
+  position: relative;
+  top: 4px;
+}
+
+/* Reusable: centre a table column in DARK MODE only.
+   Add to an AntD column as `className: 'col-center-dark'` plus
+   `onHeaderCell: () => ({ className: 'col-center-dark' })` so the heading and
+   the cells stay in step. Used by the Platform Audit Logs "Details" column and
+   the Organisations "Actions" column.
+   `!important` beats AntD's own `:where()` table-cell text-align. */
+:root[data-theme='dark'] td.col-center-dark,
+:root[data-theme='dark'] th.col-center-dark {
+  text-align: center !important;
+}
+
+/* Audit Log Details — the summary banner at the top of the modal. Its pale
+   blue callout (#f0f7ff on #bae0ff, blue text) is right in light mode but
+   reads as a glaring light slab inside the dark modal, so dark mode gets the
+   same grey surface as the other raised blocks, with white text.
+   `!important` is required because the banner sets background / border / colour
+   inline, and inline styles outrank any class rule. */
+:root[data-theme='dark'] .audit-summary-banner {
+  background: var(--app-stat-bg) !important;
+  border-color: var(--app-stat-border) !important;
+}
+:root[data-theme='dark'] .audit-summary-text {
+  color: #ffffff !important;
+}
+
+/* Generic raised panel. Lifts any AntD <Card> off the #141414 page onto the
+   same dark grey the stat cards use, so content blocks read as their own
+   surface. Unlike .stat-card this makes no assumptions about the contents —
+   use it for ordinary cards (e.g. Refer & Earn's "How it works").
+   No !important needed: this selector outranks AntD's zero-specificity
+   `:where()` card rule, so the background can be set from CSS rather than
+   inline. The head and body are cleared so the card's own surface shows
+   through on cards that carry a title. */
+:root[data-theme='dark'] .panel-card {
+  background: var(--app-stat-bg);
+  border-color: var(--app-stat-border);
+}
+:root[data-theme='dark'] .panel-card .ant-card-head,
+:root[data-theme='dark'] .panel-card .ant-card-body {
+  background: transparent;
+}
+
+/* Icon added to a Statistic ONLY for dark mode (e.g. Coupon Management's
+   Active/Inactive/Redemptions/Expired cards, which have no icon in light
+   mode by design). Rendered in the JSX unconditionally and hidden with CSS
+   rather than branched in JS, matching every other dark-mode-only rule in
+   this file. */
+.dark-only-icon {
+  display: none;
+}
+:root[data-theme='dark'] .dark-only-icon {
+  display: inline-flex;
+}
+
+/* Template Variable / Field Guide card (Policy Templates). Light mode keeps
+   its pale blue tint via an inline style on the Card, which — being inline —
+   outranks any class rule, so the dark-mode override needs `!important` to
+   win (same reasoning as .audit-summary-banner above). Without this the card
+   kept its light-blue background in dark mode while the text around it went
+   AntD-dark-algorithm light, leaving near-white text on a pale blue surface —
+   unreadable. */
+:root[data-theme='dark'] .variable-guide-card {
+  background: var(--app-stat-bg) !important;
+  border-color: var(--app-stat-border) !important;
+}
+
+/* Recent Platform Activity — nudge the ORGANISATION column 20px left in dark
+   mode, per request. `position: relative` + `left` shifts the rendered cell
+   WITHOUT touching layout: these are flex:1 columns, so a margin-based shift
+   would hand the freed space straight back to the flex distribution and move
+   the column only ~10px. This way the offset is exactly 20px and the Module /
+   Timestamp columns stay where they are.
+   Applied to the header cell and the row cells together so they stay aligned
+   with each other. Note this is dark-mode-only, so the column shifts position
+   when the theme is toggled. */
+:root[data-theme='dark'] .activity-org-col {
+  position: relative;
+  left: -20px;
+}
+
+/* Sidebar collapse trigger (the < / > bar at the bottom of the dark Sider) —
+   match the sidebar's slate background instead of Ant's default dark navy. */
+.ant-layout-sider-trigger {
+  background: var(--app-sidebar-bg) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ant-layout-sider-trigger:hover {
+  background: var(--app-sidebar-hover) !important;
+}
+
+/* Sidebar nav items in DARK MODE only: no border. Tried a top/right/bottom
+   border here (see prior revisions) to separate items in collapsed
+   (icon-only) mode, but it read as visual clutter against the flat black
+   rail — reverted to borderless, letting spacing alone separate items. */
+:root[data-theme='dark'] .sidebar-menu.sidebar-menu .ant-menu-item.ant-menu-item,
+:root[data-theme='dark'] .sidebar-menu.sidebar-menu .ant-menu-submenu-title.ant-menu-submenu-title {
+  border: none !important;
+}
+
+/* Register page Steps on the dark branded background — lighten labels,
+   connectors, and the "waiting" step circle so they read on #0B0F19. */
+.auth-steps-dark .ant-steps-item-title { color: rgba(255, 255, 255, 0.88) !important; }
+.auth-steps-dark .ant-steps-item-wait .ant-steps-item-title { color: rgba(255, 255, 255, 0.45) !important; }
+.auth-steps-dark .ant-steps-item-finish .ant-steps-item-title { color: rgba(255, 255, 255, 0.88) !important; }
+.auth-steps-dark .ant-steps-item-tail::after { background-color: rgba(255, 255, 255, 0.35) !important; }
+.auth-steps-dark .ant-steps-item-finish .ant-steps-item-tail::after { background-color: #6366f1 !important; }
+.auth-steps-dark .ant-steps-item-wait .ant-steps-item-icon {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+.auth-steps-dark .ant-steps-item-wait .ant-steps-item-icon .ant-steps-icon {
+  color: rgba(255, 255, 255, 0.55) !important;
+}
+
+/* Policy Editor's Quill toolbar + content area, DARK MODE only. Quill's
+   snow theme sets no background of its own — it's transparent, so on the
+   dark modal it showed the page's near-black colour behind it instead of a
+   proper panel surface. Light grey per request, not the app's usual dark
+   panel grey. NOTE: the toolbar icons (~#444, made for a light surface) and
+   the editor's own paragraph text (~rgba(255,255,255,0.85), made for a dark
+   surface) were each themed assuming the opposite background — so this
+   fixes icon contrast but likely leaves typed text hard to read against the
+   new light background. Flagging for a follow-up if that's visible. */
+:root[data-theme='dark'] .ql-toolbar.ql-snow,
+:root[data-theme='dark'] .ql-container.ql-snow {
+  background: #d9d9d9 !important;
+}
+
+/* Register form — tighten vertical spacing between fields. */
+.register-compact-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+/* Tighten the gap between each field's label and its input — antd's vertical
+   label adds extra bottom padding, which read as inconsistent extra space. */
+.register-compact-form .ant-form-item-label {
+  padding-bottom: 2px;
+}
+.register-compact-form .ant-form-item-label > label {
+  height: auto;
+}
+
+/* Contact Messages — subtly highlight unread (new) rows. */
+.contact-row-unread > td {
+  background: var(--app-row-highlight);
+}
+
+/* AntD Select dropdown — strengthen the keyboard-active highlight.
+   The default `.ant-select-item-option-active` background is a very pale
+   grey (#f5f5f5), almost invisible on hover/keyboard focus. Bump it to a
+   distinct blue tint so users navigating with arrow keys can clearly see
+   which option is currently focused. The selected option keeps its own
+   stronger style via .ant-select-item-option-selected. */
+.ant-select-item-option-active:not(.ant-select-item-option-disabled):not(.ant-select-item-option-selected) {
+  background-color: var(--app-option-active) !important;
+  font-weight: 500;
+}
+
+/* Opt-in modifier: give a <Statistic> prefix icon a small white tile and
+   whiten the value beside it, DARK MODE only. Same look as the Platform
+   Analytics cards, but as a reusable class because the cards that need it
+   (Refer & Earn) already carry a `stat-value-*` modifier.
+   Placement matters: `stat-value-*` paints `.ant-statistic-content *` with
+   `!important`, covering the value AND the icon, at the same specificity as
+   the value rule below. Keeping this block at the END of the file lets it
+   win for the VALUE on source order, while deliberately NOT touching the
+   ICON — that metric colour is exactly what makes the glyph read against
+   the white tile. Light mode is untouched. */
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content {
+  display: flex;
+  align-items: center;
+}
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  margin-inline-end: 10px;
+}
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content-prefix .anticon {
+  font-size: 18px;
+}
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content-value,
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content-value *,
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content-suffix {
+  color: #ffffff !important;
+}
+
+/* Sibling of `stat-icon-tile`, for cards whose icon sits AFTER the figure
+   (Revenue Dashboard KPIs use `suffix={<Icon/>}`, and their `prefix` is the
+   currency symbol, not an icon — so the tile must go on the suffix and the
+   prefix must be whitened along with the value).
+   As above, the ICON keeps its metric colour so it reads on the white tile,
+   and this block stays at the END of the file so its value rule outranks
+   `stat-value-*` (which paints `.ant-statistic-content *` with `!important`
+   at equal specificity). A card with no suffix simply matches nothing here.
+   Dark mode only. */
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content {
+  display: flex;
+  align-items: center;
+}
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content-suffix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  margin-inline-start: 10px;
+}
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content-suffix .anticon {
+  font-size: 18px;
+}
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content-value,
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content-value *,
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content-prefix {
+  color: #ffffff !important;
+}
+
+/* Invoices KPIs: the TOTAL PAID card mimics AntD's class names by hand, so
+   its icon is a BARE .anticon (.stat-inline-icon) sitting straight inside
+   .ant-statistic-content rather than in a .ant-statistic-content-prefix
+   wrapper — the tile rule above never matches it. Tile it directly.
+   The +14px sizing and the 4px nudge that compensated for that size
+   mismatch both come off, because the flex tile now does the aligning.
+   `margin-right` needs `!important` — the JSX sets 6px inline. */
+:root[data-theme='dark'] .stat-icon-tile .stat-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  font-size: 18px;
+  margin-right: 10px !important;
+}
+:root[data-theme='dark'] .stat-icon-tile .stat-inline-content {
+  top: 0;
+}
+
+/* Coupons KPIs pair `stat-icon-tile` with `dark-stat-value-white`, and that
+   second class paints `.ant-statistic-content *` white with `!important` —
+   the GLYPH included. On every other tiled card the icon keeps a metric
+   colour, which is what makes it read against the white tile; here it would
+   be white-on-white and vanish. So when both classes are present, give the
+   glyph the themed accent back (matching the blue-on-white reference).
+   The compound selector is one class more specific than
+   `dark-stat-value-white`, so it wins regardless of source order, and it
+   only fires for cards that opt into BOTH classes — the metric colours on
+   the other tiled pages are untouched.
+   The `.anticon *` half is essential, not belt-and-braces: AntD renders the
+   glyph as an <svg fill="currentColor"> INSIDE the .anticon span, and
+   `dark-stat-value-white`'s `.ant-statistic-content *` matches that svg
+   directly. Colouring only the span leaves the svg white — an invisible
+   glyph on a white tile. */
+:root[data-theme='dark'] .stat-icon-tile.dark-stat-value-white {
+  --stat-icon-color: var(--app-color-primary, #1677ff);
+}
+
+/* ...and the rule that actually paints a tiled glyph. Two dark-mode rules
+   force prefix icons white with `!important` —
+   `.stat-card:not([class*='stat-value-']) .ant-statistic-content .anticon`
+   and `dark-stat-value-white` — and a white glyph on a white tile is
+   invisible. This wins on source order (same specificity as the first,
+   higher than the second) and restores a visible colour.
+   The default is `inherit`, NOT a fixed accent: on every tiled card so far
+   the right colour is the metric one already on .ant-statistic-content (via
+   a `stat-value-*` modifier or an inline `valueStyle`), so inheriting keeps
+   those pages exactly as they are. Cards whose content colour is itself
+   white — Coupons above, or a card with no valueStyle — opt out by setting
+   `--stat-icon-color`, on the Card in CSS or inline on the icon.
+   The `*` half is required because AntD renders the glyph as an
+   <svg fill="currentColor"> inside the .anticon span. */
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content .ant-statistic-content-prefix .anticon,
+:root[data-theme='dark'] .stat-icon-tile .ant-statistic-content .ant-statistic-content-prefix .anticon * {
+  color: var(--stat-icon-color, inherit) !important;
+}
+
+/* Suffix twin of the tiled-glyph paint rule above, for `stat-icon-tile-end`.
+   Same reasoning and the same `--stat-icon-color` opt-out: the default
+   `inherit` picks up the per-status colour that `valueStyle` already put on
+   .ant-statistic-content (the suffix is not whitened by the tile rules, so
+   it still carries that colour), which is what makes the glyph read against
+   the white tile. Email Logs needs this because its cards are plain
+   `stat-card`s — no `stat-value-*` modifier — so the
+   `.stat-card:not([class*='stat-value-'])` rule forces the glyph white. */
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content .ant-statistic-content-suffix .anticon,
+:root[data-theme='dark'] .stat-icon-tile-end .ant-statistic-content .ant-statistic-content-suffix .anticon * {
+  color: var(--stat-icon-color, inherit) !important;
+}
+
+/* Third tile shape: a standalone icon that is NOT a <Statistic> prefix or
+   suffix at all. Visitor Logs lays its cards out as a flex row —
+   <Statistic> on the left, a plain <div> holding the icon on the right —
+   so neither `stat-icon-tile` nor `stat-icon-tile-end` can reach it.
+   Put this class on that div; pair it with `stat-icon-tile` on the Card to
+   whiten the value.
+   No colour rule needed here: the div carries its own inline `color`, and
+   being outside .ant-statistic-content it never matches the white-glyph
+   rules that forced the opt-out elsewhere. `font-size` does need
+   `!important` — the JSX sets 24px inline and the tile wants 18px. */
+:root[data-theme='dark'] .stat-icon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  font-size: 18px !important;
+}
+
+/* Dashboard stat-card LABEL ("Total Organisations", ...), dark mode only:
+   one step larger and bold, matching what `dark-stat-text` already does to
+   a real <Statistic> title. These cards are hand-rolled, so the label is a
+   plain <Text> pinned at 13px inline — hence the `!important`.
+   13px sits one step BELOW the app base, so "+1px" is exactly the base:
+   using `var(--ant-font-size)` rather than a literal 14px means the label
+   also tracks the header's Compact / Medium / Large text-size setting
+   instead of remaining pinned. Weight needs no !important — nothing sets it inline. */
+:root[data-theme='dark'] .stat-card .stat-card-label {
+  font-size: var(--ant-font-size, 14px) !important;
+  font-weight: 700;
+}

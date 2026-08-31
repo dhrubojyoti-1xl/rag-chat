@@ -1,0 +1,708 @@
+---
+product_name: Dizola (ODMS — Office Document Management System)
+product_category: document-management
+repo: odms-api
+analysed_at: 2026-08-07
+commit: 87adc69
+primary_language: JavaScript (Node.js, ESM)
+frameworks: Express
+database: MongoDB
+orm_or_query_layer: Prisma (mongodb provider)
+deployment_topology: single_shared_instance
+gateway_present: yes
+attribution_mode: multi_tenant
+tenant_count_estimate: UNKNOWN
+entities_total: 47
+entities_company_attributable: 32
+data_is_real: UNKNOWN
+verified_against_running_instance: no
+report_version: 3
+---
+
+All behavioural claims below are marked **(repo-only)**: no database or running instance was queried.
+Every row count, oldest/newest date, empty-table check and distinct-enum-value is therefore `UNKNOWN`,
+not zero. Citations are `path:Lnnn` against commit 87adc69.
+
+# 0. Frontmatter
+
+See the YAML block above. One note: the schema declares 47 Prisma models; there is also **one
+collection that is NOT a Prisma model** — `coupons`, accessed through `prisma.$runCommandRaw`
+(`src/services/coupon.service.js:53`). It is counted separately below, not in the 47.
+
+# 1. What this software is, and what is actually deployed
+
+- **What it does (inferred).** A multi-tenant SaaS for office **document management**: organisations
+  upload documents into folders/categories, track **expiry and renewal** with reminder e-mails, run
+  **e-signature** and **approval** workflows, share documents by tokenised links, and manage users,
+  roles and departments. It also carries a full **platform/operator layer** — subscriptions, invoices,
+  plans, coupons, referrals, a marketing lead pipeline, and a read-only analytics gateway. Category:
+  document-management (DMS). (repo-only; `prisma/schema.prisma:359` Document, `:434` RenewalReminder,
+  `:485` SignatureRequest, `:514` ApprovalWorkflow.)
+- **Who its users are.** The customer company's own staff (roles `org_admin`/`hr`/`manager`/`employee`),
+  plus the operator's staff (`super_admin`). It stores records **about** customer companies
+  (`Organization`), so the company dimension is first-class, not incidental. (`src/utils/constants.js:1`.)
+- **Business model.** Per-organisation subscription with plan tiers `free | starter | professional |
+  enterprise` (`prisma/schema.prisma:702` Plan.key), billed monthly/yearly, per-country pricing
+  (`:908` CountryPackage), coupons (raw `coupons` collection), and referral bonuses (`:96` Referral).
+  Payments via Razorpay/Stripe/manual/demo (`:143` Invoice.provider). (repo-only.)
+- **Does a gateway already exist here? YES.** A read-only cross-tenant analytics gateway is mounted at
+  `/api/software-watch/v1` (`src/app.js:9` import, mounted in `src/app.js` before the `/api` chain), with
+  a documentation set under `docs/software-watch/` (`GATEWAY.md`, `CAPABILITY-MATRIX.md`,
+  `capabilities.json`). Gateway-meta tables use the `sw_` prefix (`sw_consumers`, `sw_keys`,
+  `sw_access_log`, `sw_rollups`). **This report is therefore also a conformance diff — see §18.**
+- **Repo kind.** Backend (Express API). A separate React SPA (`odms-website`) is the client and is out
+  of scope here — it holds no data model.
+- **Deployment topology.** `single_shared_instance` — one API process serves all organisations, tenanted
+  by `orgId`. Deployed via EasyPanel from GitHub (Nixpacks). Roughly one production instance; a separate
+  test instance (`odms-test`) exists on its own Atlas database. Internet-reachable. (repo-only.)
+- **Did you run anything?** No. Read-only static analysis of the repository only. The whole report is
+  `(repo-only)`.
+
+# 2. Tenancy, roles and attribution
+
+**This section is the spine; if it is wrong nothing downstream works.**
+
+- **Mode: `multi_tenant`.** Customer companies are `Organization` rows (`prisma/schema.prisma:10`), each
+  with `slug @unique` (`:13`). Users, documents and almost everything else carry `orgId`.
+- **Isolation: row-level.** A `orgId String @db.ObjectId` foreign key on tenant-owned tables; one shared
+  database, one shared collection per entity. No schema-per-tenant, no DB-per-tenant.
+- **Attribution column: `orgId`** — consistent across the schema (not `company_id`/`account_id`). The
+  self row uses `id` (`Organization.id`). Gateway output renames `orgId → tenant_id`
+  (`src/softwareWatch/serializers.js`). One naming exception: `Referral` uses `referrerOrgId` /
+  `referredOrgId` (`:98`,`:101`); `SwRollup` uses `dimension` (tenant id or the literal `'platform'`,
+  `:1069`).
+- **Per-table attribution:** see §4. Direct (`orgId` non-null) on 20 tables; indirect (1–2 nullable-free
+  hops, e.g. `DocumentVersion → Document.orgId`) on 7; **nullable `orgId`** on 4
+  (`AuditLog:594`, `VisitorLog:620`, `VisitorSession:653`, `EmailLog:930`) — a null there means a
+  platform-level or anonymous row that silently drops out of any per-company view. `PARTIAL` for
+  `SwRollup` (per-tenant rows only when `dimension` is an org id).
+- **Tables that cannot be attributed to a company at all (15):** `Plan` (`:700`, global catalog),
+  `PolicyTemplate` (`:723`, master templates), `ContactMessage` (`:767`, marketing-site prospects, no
+  org link), `SmtpConfig` (`:797`), `UsageReportConfig` (`:817`), `ActivityReminderConfig` (`:837`),
+  `InactivityReminderConfig` (`:872`), `CountryPackage` (`:908`), `ProductUpdate` (`:991`, platform
+  changelog), `SwConsumer` (`:1016`), `SwKey` (`:1029`), `SwAccessLog` (`:1051`), `LeadConnector`
+  (`:1086`), `Lead` (`:1102`, prospective customers — `company` is free text, not an org id),
+  `EmailProvider` (`:1128`). Plus the raw `coupons` collection. This list is the honest ceiling on what
+  is per-company.
+- **Roles & contactability.** Roles are `Role` rows scoped to an org (`:266`, `@@unique([name, orgId])`),
+  with a JSON `permissions` array. Names: `super_admin | org_admin | hr | manager | employee`
+  (`src/utils/constants.js:1`) plus a newly-added `support` (platform helpdesk). Admin contact is
+  distinguishable (the `org_admin` user), and `Organization.email`/`.phone` give a company contact
+  (`:17`,`:16`). No dedicated billing/technical contact role. (repo-only.)
+- **Test/seed companies to exclude.** The **platform-admin** organisation (`slug: 'platform-admin'`,
+  name "Platform Administration") holds the operator's own super-admin users — exclude it from customer
+  analysis (`prisma/seed.js:11-24`, `prisma/seed.js:64`). A demo super-admin `admin@odms.com` is seeded
+  (`prisma/seed.js:66`).
+- **One human in multiple companies: YES, modelled.** `Membership` (`:241`, `@@unique([userId, orgId])`)
+  is the join; a `User` has a home `orgId` plus one `Membership` per company (the company switcher).
+  `User.email` is intentionally **not** unique (`:226-232`), so the same address can key several accounts.
+
+# 3. The tenant directory and cross-product identity
+
+**3a — the directory.** Canonical customer list: `Organization` (`prisma/schema.prisma:10`). It retains
+dead companies — `isActive` (`:22`), `subscriptionStatus` (`trial|active|past_due|suspended|cancelled`,
+`:24`), and unconverted trials (`trialEndsAt`, `:26`) all live in the same table; there is **no
+soft-delete column and no purge job found** (searched `deleted_at`, `deletedAt`, purge, cron — only a
+visitor-log cleanup exists). So churned/suspended orgs remain readable. Live-vs-dead split: `UNKNOWN`
+(repo-only).
+
+**3b — identity keys** (repo-only; "populated in practice" is `UNKNOWN` without a DB read):
+
+| Key | Column | Populated in practice | Where else it could be mined | Citation |
+| --- | --- | --- | --- | --- |
+| `legal_name` | `NOT_PRESENT` (only display `name`) | UNKNOWN | Invoice.orgName is a denormalised **display** name, not legal | `schema.prisma:12`, `:130` |
+| `website` | `NOT_PRESENT` | — | not derivable; not stored anywhere | searched `website`,`url`,`domain` |
+| `primary_email_domain` | `NOT_PRESENT` as a column; **DERIVABLE** | UNKNOWN | most-frequent non-free domain of a company's users — the gateway already computes this | `src/softwareWatch/resources.js:18` (`emailDomainByOrg`) |
+| `registration_no` | `NOT_PRESENT` | — | not stored | searched `registration`,`cin`,`reg_no` |
+| `tax_id` (GSTIN/VAT/EIN) | `NOT_PRESENT` | — | not on Organization or Invoice | searched `gst`,`tax`,`vat`,`ein` |
+| `address` / `city` / `country` | `address` PARTIAL (free string, nullable), `country` PRESENT (ISO-2), city `NOT_PRESENT` | UNKNOWN | `Organization.address`, `.country` | `schema.prisma:15`, `:19` |
+| `primary_contact_name/_email/_phone` | name `NOT_PRESENT`; email PRESENT; phone PRESENT | UNKNOWN | `Organization.email`,`.phone`; the org_admin user is the de-facto contact | `schema.prisma:17`,`:16` |
+
+The **strong** keys (`website`, `registration_no`, `tax_id`) are all absent, and billing does **not**
+add them — `Invoice` carries only a denormalised `orgName` (`:130`), no legal name/tax id/address. The
+one recoverable strong-ish key is `primary_email_domain`, derivable from users' e-mails (and already
+derived by the gateway).
+
+**3c — the reference slot.** `NOT_PRESENT` on `Organization`. The gateway serializer emits
+`company_ref: null` as a reserved, read-only field (`src/softwareWatch/serializers.js` tenant/customer
+serializers), but there is **no backing column**. Adding one is a one-line additive migration.
+
+**3d — verdict: `weak`.** With only a display `name`, `country`, a contact `email`/`phone`, and a
+derivable e-mail domain, a stranger could match this customer list to another product's **weakly** —
+name + e-mail-domain overlap, no strong key to confirm on. The single field that would most improve it:
+**`website`** (or `tax_id`/GSTIN), either of which turns weak matching into strong.
+
+# 4. Data inventory
+
+47 Prisma models. **No framework-internal tables to skip** — this is Prisma on MongoDB with `db push`
+(no `_prisma_migrations` collection modelled, no session/job/cache tables in the schema). So §4 lists all
+47, plus the one raw non-Prisma collection (`coupons`). "Rows" is `UNKNOWN` throughout (repo-only).
+
+| Entity | Purpose | Company path | Created ts | Updated ts | Soft delete | Rows | Domain slug | Citation |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Organization | the tenant | self (`id`) | createdAt | updatedAt | NOT_PRESENT (isActive flag only) | UNKNOWN | customer-org-master | :10 |
+| User | login identity | `orgId` | createdAt | updatedAt | NOT_PRESENT (status only) | UNKNOWN | users-identity | :160 |
+| Membership | user↔org join | `orgId` | createdAt | updatedAt | NOT_PRESENT (status) | UNKNOWN | users-identity | :241 |
+| Role | role + permissions | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | users-identity | :266 |
+| Department | org departments | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | business-objects | :285 |
+| Folder | document folders | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | business-objects | :304 |
+| Category | document categories | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | business-objects | :326 |
+| Tag | document tags | `orgId` | NOT_PRESENT | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :345 |
+| Document | core object | `orgId` | createdAt | updatedAt | PARTIAL (`status`=archived; no delete col) | UNKNOWN | business-objects | :359 |
+| DocumentVersion | file versions | `documentId → Document.orgId` (1 hop) | createdAt | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :411 |
+| RenewalReminder | expiry reminders | `orgId` | NOT_PRESENT (reminderDate) | NOT_PRESENT | NOT_PRESENT | UNKNOWN | product-notifications | :434 |
+| RenewalHistory | renewal events | `documentId` (1 hop) | createdAt | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :454 |
+| UserSignature | saved signatures | `userId → User.orgId` (1 hop) | createdAt | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :471 |
+| SignatureRequest | e-sign requests | `orgId` | createdAt | NOT_PRESENT | NOT_PRESENT (status) | UNKNOWN | business-objects | :485 |
+| ApprovalWorkflow | approval flow | `orgId` | createdAt | updatedAt | NOT_PRESENT (status) | UNKNOWN | business-objects | :514 |
+| ApprovalStep | approval step | `workflowId` (2 hops) | NOT_PRESENT (actedAt) | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :534 |
+| Comment | doc comments | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | business-objects | :550 |
+| Notification | in-app notices | `orgId` | createdAt | NOT_PRESENT | NOT_PRESENT | UNKNOWN | product-notifications | :572 |
+| AuditLog | server mutations | `orgId` **nullable** | createdAt | NOT_PRESENT | n/a (append-only) | UNKNOWN | activity-audit | :592 |
+| VisitorLog | page views/nav | `orgId` **nullable** | createdAt | NOT_PRESENT | n/a | UNKNOWN | usage-activity | :618 |
+| VisitorSession | browser sessions | `orgId` **nullable** | startedAt | lastActivityAt | endedAt (soft-ish) | UNKNOWN | usage-activity | :649 |
+| SharedLink | tokenised shares | `orgId` | createdAt | NOT_PRESENT | isActive flag | UNKNOWN | business-objects | :674 |
+| Plan | plan catalog | NONE (global) | createdAt | updatedAt | isActive | UNKNOWN | account-subscription | :700 |
+| PolicyTemplate | master templates | NONE (global) | createdAt | updatedAt | isActive | UNKNOWN | contracts-legal | :723 |
+| OrgPolicy | org policy docs | `orgId` | createdAt | updatedAt | NOT_PRESENT | UNKNOWN | contracts-legal | :743 |
+| ContactMessage | marketing contact | NONE (prospect, no org) | createdAt | NOT_PRESENT | NOT_PRESENT (status) | UNKNOWN | acquisition-funnel | :767 |
+| OrgSetting | per-org settings | `orgId` | NOT_PRESENT | NOT_PRESENT | NOT_PRESENT | UNKNOWN | business-objects | :784 |
+| SmtpConfig | SMTP config | NONE (global singleton) | createdAt | updatedAt | enabled flag | UNKNOWN | integrations | :797 |
+| UsageReportConfig | report schedule | NONE (global singleton) | createdAt | updatedAt | enabled | UNKNOWN | watcher-meta | :817 |
+| ActivityReminderConfig | reminder schedule | NONE (global) | createdAt | updatedAt | enabled | UNKNOWN | product-notifications | :837 |
+| ActivityReminderLog | reminder de-dupe | `entityId`/`recipientId` (indirect) | sentAt | NOT_PRESENT | n/a | UNKNOWN | product-notifications | :858 |
+| InactivityReminderConfig | dormancy schedule | NONE (global) | createdAt | updatedAt | enabled | UNKNOWN | customer-behavior | :872 |
+| InactivityReminderLog | dormancy de-dupe | `userId → User.orgId` (1 hop) | sentAt | NOT_PRESENT | n/a | UNKNOWN | customer-behavior | :893 |
+| CountryPackage | per-country pricing | NONE (global) | createdAt | updatedAt | isActive | UNKNOWN | account-subscription | :908 |
+| EmailLog | outbound e-mail log | `orgId` **nullable** | createdAt | NOT_PRESENT | n/a | UNKNOWN | product-notifications | :923 |
+| SupportTicket | support/feature req | `orgId` | createdAt | updatedAt | NOT_PRESENT (hard delete) | UNKNOWN | support | :947 |
+| SupportTicketReply | ticket thread | `ticketId → SupportTicket.orgId` (1 hop) | createdAt | NOT_PRESENT | cascade w/ ticket | UNKNOWN | support | :972 |
+| ProductUpdate | platform changelog | NONE (global) | createdAt/releasedAt | updatedAt | isPublished flag | UNKNOWN | releases-changelog | :991 |
+| SwConsumer | gateway consumer | NONE (gateway meta) | createdAt | updatedAt | enabled | UNKNOWN | watcher-meta | :1016 |
+| SwKey | gateway API key | NONE (gateway meta) | createdAt | updatedAt | revokedAt/enabled | UNKNOWN | api-automation | :1029 |
+| SwAccessLog | gateway req log | NONE (gateway meta) | createdAt | NOT_PRESENT | n/a (append-only) | UNKNOWN | watcher-meta | :1051 |
+| SwRollup | metric history | PARTIAL (`dimension`=org id or 'platform') | computedAt | NOT_PRESENT | n/a | UNKNOWN | watcher-meta | :1066 |
+| LeadConnector | lead source config | NONE (global) | createdAt | updatedAt | enabled | UNKNOWN | acquisition-funnel | :1086 |
+| Lead | marketing lead | NONE (prospect; `company` free text) | createdAt | updatedAt | NOT_PRESENT (status) | UNKNOWN | acquisition-funnel | :1102 |
+| EmailProvider | outbound providers | NONE (global) | createdAt | updatedAt | enabled | UNKNOWN | integrations | :1128 |
+| Invoice | payment receipts | `orgId` | createdAt | NOT_PRESENT (immutable) | NOT_PRESENT | UNKNOWN | billing-revenue | :125 |
+| Referral | referral tracking | `referrerOrgId` | signedUpAt/createdAt | updatedAt | voidedAt (status) | UNKNOWN | referrals-virality | :96 |
+| *coupons* (raw) | coupon catalog | NONE (global) | UNKNOWN | UNKNOWN | isActive | UNKNOWN | billing-revenue | coupon.service.js:53 |
+
+**Entities with no reliable creation timestamp:** `Tag` (`:345`), `RenewalReminder` (has `reminderDate`,
+not a create ts, `:438`), `ApprovalStep` (`:534`), `OrgSetting` (`:784`). These cannot support a monthly
+trend on their own.
+
+**Entities hard-deleted (historical counts unreliable):** `Organization`, `User`, `Document`,
+`SupportTicket` (`deleteTicket` is a hard delete, `src/services/supportTicket.service.js`), and every
+table with no soft-delete column. **No entity carries a `deleted_at`/`deletedAt` column** — the gateway
+even hardcodes `deleted_at: null` for tenants and users (`src/softwareWatch/serializers.js`).
+
+**Entities mutated in place, current state only:** `Organization.subscriptionStatus`, `User.status`,
+`Document.status`, `SignatureRequest.status`, `SupportTicket.status` — no per-field history table.
+
+**Entities whose status transitions ARE recorded (disproportionately valuable):** `RenewalHistory`
+(`:454`, expiry changes), `AuditLog` (`:592`, server mutations), `VisitorLog` (`:618`, login/logout/
+page-view events), `Referral` (status + rewardedAt/voidedAt, `:96`). Subscription/ticket status changes
+are **not** separately logged (current value only).
+
+# 5. Legibility — relationships, enums, and cryptic data
+
+**5a — relationships.** Foreign keys are ObjectId references with Prisma relations, generally sound.
+Weak spots: (1) `ProductUpdate.createdById` is a bare id with **no relation** (`:1000`) — resolves
+nowhere by join. (2) `SwConsumer.createdBy`, `SmtpConfig.updatedBy`, config `updatedBy` fields are bare
+ids, no relation. (3) `Tag.documentIds`/`Document.tagIds` are ObjectId **arrays** (`:349`,`:383`), a
+many-to-many by id-array, not a join table. (4) Hard-deleted parents (Organization/User/Document) leave
+child rows (DocumentVersion, replies, audit) pointing at ids that no longer resolve — a drill-down
+company→document→version can snap. No relationship uses a display name instead of an id.
+
+**5b — cryptic values.** Almost everything is a readable lowercase string enum documented in a schema
+comment (`subscriptionStatus`, `status`, `provider`, `category`, `priority`). Codes needing the code to
+read: `SwRollup.metric`/`dimension`/`granularity` (`:1068`, meaning in the rollup job),
+`VisitorLog.eventType` (`:623`), `authorRole` on ticket replies (`'org'|'master'`, `:976`). No integer
+enums, no bitfields. Mappings live in **code**, not lookup tables.
+
+**5c — blobs.** JSON columns holding real facts: `OrgSetting.value` (`:788`, per-org settings incl. the
+2FA policy — structure varies by `key`, no schema), `CountryPackage.prices` (`:915`, nested price map),
+`Document.metadata` (`:382`), `SignatureRequest.signaturePosition` (`:491`), `AuditLog.details` /
+`VisitorLog`-adjacent, `Lead.raw` (`:1115`, verbatim provider payload). `OrgSetting.value` and
+`Lead.raw` are the two that hold per-company / real data with **no fixed schema** — an integration cost
+if either is needed.
+
+# 6. Time dimension
+
+- **Timestamp per entity:** `createdAt @default(now())` on almost all (set once, not overwritten);
+  `updatedAt @updatedAt` where present. Use `createdAt` for trends.
+- **Timezone:** stored **UTC** — MongoDB `now()` / JS `new Date()` are UTC; there is no server-TZ
+  coercion on write. Display layers convert to IST (`Asia/Kolkata`) for e-mails and scheduled reports
+  (`src/services/email.service.js:11`). So storage is UTC (safe); only human-facing rendering is IST.
+  No table disagreement found. (repo-only.)
+- **How far back history goes:** `UNKNOWN` (oldest row needs a DB read). Per-company day-one **is**
+  stored: `Organization.createdAt` (`:47`), and signup vs trial via `source` (`:23`) and `trialEndsAt`.
+- **How recent the newest row is:** `UNKNOWN` (repo-only).
+- **Timestamp-distorting backfills:** `NOT_PRESENT` found. Searched migrations (none — Prisma `db push`,
+  no migration history), seeders (`prisma/seed.js` seeds the platform-admin org + demo admin only), and
+  `createdAt: new Date(` overrides (none in bulk). Caveat: `db push` leaves no migration timeline, so a
+  past backfill would be invisible to this static read — marked `UNKNOWN` rather than a clean no.
+- **Pre-computed rollups:** `SwRollup` (`:1066`), refreshed daily at 03:00 by `runSoftwareWatchRollups`
+  (`src/jobs/index.js:51`), per-tenant + platform (`dimension`). It appends one row per
+  `metric×dimension×period` (`@@unique`, `:1075`), so it does not overwrite history — but because it
+  snapshots derived metrics (active_users, MRR) computed from **current** plan prices and live rows, a
+  recompute of a past period would **not** reproduce the original number if a plan price or a row changed
+  since. Treat historical rollup values as point-in-time snapshots, not reproducible aggregates.
+
+# 7. Activity, dormancy and events
+
+- **`last_login_at`: PRESENT.** `User.lastLogin` (`prisma/schema.prisma:190`), written on every login —
+  password login `src/services/auth.service.js:102`, 2FA login `:286`, refresh/other `:383`, and Google
+  SSO `src/controllers/googleSso.controller.js:163`. This is a genuine, maintained field (not broken).
+  (repo-only — writers verified in code.)
+- **Per-company last activity:** derivable, not a single stored field. `Membership.lastActiveAt` (`:251`)
+  and `VisitorSession.lastActivityAt` (`:661`) exist per user/session; a company-level max would be a
+  `MAX(lastLogin)`/`MAX(lastActivityAt)` over its users. No stored per-org "last activity" column.
+- **Active vs dormant:** distinguishable from `User.lastLogin` (a 30-day window). The product already
+  ships inactivity reminders keyed on it (`InactivityReminderConfig`, `:872`; job `src/jobs/index.js:38`)
+  and the gateway's `usage-activity/active-users` aggregate uses it.
+- **Recorded actions:** `AuditLog` (server mutations, `:592`), `VisitorLog` (page_view/login/logout,
+  `:618`), `VisitorSession` (`:649`). All first-party in this DB.
+- **Analytics/telemetry integration:** first-party only (VisitorLog/VisitorSession written by
+  `/track` routes, `src/routes/index.js:151`). No third-party analytics SDK whose data lands elsewhere —
+  so behavioural data is readable here, not trapped in a vendor dashboard. (repo-only.)
+- **Retention/purge:** YES on visitor data — `runVisitorLogCleanup` daily at 02:30
+  (`src/jobs/index.js:44`) prunes `VisitorLog`/`VisitorSession` older than a configured window. This puts
+  a floor under any trend drawn from visitor data. Reminder de-dupe logs
+  (`ActivityReminderLog`/`InactivityReminderLog`) are retained. No purge on core business tables.
+
+# 8. Surface census
+
+**8a — HTTP surface.** ~40 route groups mounted under `/api` (`src/routes/index.js`). Representative
+(not exhaustive — see the file):
+
+| Route | Method | Auth | Company-scoped | Pagination | Filters | Returns | Citation |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| /api/software-watch/v1/:domain/:resource | GET | Bearer `sw_` key | yes (`?tenant_id=`) | cursor | per-resource | analytics rows | src/softwareWatch/gateway.routes.js |
+| /api/software-watch/v1/capabilities | GET | Bearer key | n/a | none | none | capability map | gateway.routes.js |
+| /api/organizations | GET/POST/… | JWT super_admin | cross-org | page | status | orgs | routes/index.js:83 |
+| /api/users | GET/POST/… | JWT org_admin | `orgId` from token | page | role/status | users | :86 |
+| /api/documents | GET/POST/… | JWT | `orgId` | page | folder/status | documents | :92 |
+| /api/dashboard | GET | JWT | `orgId` | none | none | metrics | :89 |
+| /api/superadmin/* | GET/POST/… | JWT super_admin | cross-org | page | various | platform admin | :115 |
+| /api/support-tickets | GET/POST | JWT org_admin | `orgId` | page | status | tickets | :154 |
+| /api/billing | GET/POST | JWT | `orgId` | — | — | plans/invoices | :142 |
+| /api/public/leads/ingest/:token | GET/POST | token | none | — | — | lead ingest | :45 |
+| /api/track | POST | JWT | `orgId` | — | — | visitor events | :151 |
+
+**8b — everything else that runs.** Cron via `node-cron` (`src/jobs/index.js`): expiry reminders daily
+08:00 (`:12`, writes `RenewalReminder` + notifications + e-mail); auto-archive daily 00:00 (`:18`,
+mutates `Document.status`); scheduled usage reports per-minute gate (`:26`, sends e-mail, stamps
+`UsageReportConfig.lastRunKey`); activity reminders per-minute gate (`:32`, writes `ActivityReminderLog`
++ e-mail); inactivity reminders per-minute gate (`:38`, writes `InactivityReminderLog` + e-mail);
+visitor-log cleanup daily 02:30 (`:44`, deletes rows — leaves no trace row); SoftwareWatch rollups daily
+03:00 (`:51`, writes `SwRollup`). Startup expiry run at boot (`:64`). **Webhooks in:** lead ingest
+(Meta/Google/n8n → `/api/public/leads/ingest/:token`). **Integrations:** Razorpay + Stripe (payments),
+Google SSO, SMTP + pluggable EmailProvider failover (`:1128`). **File storage:** local disk `UPLOAD_DIR`
+(env), plus `s3Key` fields on policy tables (S3 optional). Every job except visitor cleanup leaves a
+record row; visitor cleanup deletes silently.
+
+**8c — auth and access.**
+- **Schemes:** JWT (access + refresh, `src/services/auth.service.js`), 2FA (TOTP), Google SSO. The
+  gateway uses a **separate** DB-managed scoped API key (`SwKey`, `:1029`; `Authorization: Bearer sw_…`).
+- **Machine-to-machine / scoped key:** YES, gateway-only. Keys are hashed (SHA-256), **scoped**
+  (`scopes: ["*"] | ["domain"] | ["domain/resource"]`, `:1036`), IP-allow-listable (`:1037`), and
+  **revocable** (`revokedAt`/`enabled`, `:1042`). Rotated/unknown key → `401` (fail-closed).
+- **Admin/reporting/metrics endpoints (highest value):** the whole `/api/software-watch/v1` gateway
+  (read-only analytics), `/api/superadmin/*` (cross-org platform admin, super_admin only), `/api/reports`
+  (`:136`), `/api/dashboard` (`:89`), and gateway key admin `/api/v1/platform/data-platforms` (`:112`).
+- **Rate limit:** YES — `authLimiter` on `/api/auth/` (`src/app.js:65`), a stricter
+  `forgotPasswordLimiter` (`:80`), and a per-token limiter on lead ingest. No global limiter on the
+  gateway read routes found. (repo-only.)
+
+**8d — volume & latency.** Largest tables are likely `VisitorLog`, `AuditLog`, `EmailLog`, `Document`
+(all `UNKNOWN` counts, repo-only). The gateway paginates by cursor on `_id` and caps `limit` at 500
+(`src/softwareWatch/gateway.routes.js`), so a naive full read is avoided. `updated_since`-style
+incremental pulls are feasible: most tenant tables have an indexed `createdAt`/`updatedAt`; the gateway
+declares an `updatedSinceField` per resource. Tables without an updated ts (`Tag`, `OrgSetting`) can only
+be full-read.
+
+# 9. Metrics the product already computes
+
+- **Active users aggregate** — total/active(30d)/inactive/new_30d/dormant_30d/churned_30d/dau/wau/mau,
+  from `User.lastLogin`/`createdAt`/`status`/`updatedAt`. Excludes nothing explicitly; churned = status
+  inactive/suspended in 30d (deletions not captured). Recomputed on read. Per-company via `?tenant_id=`.
+  Cite `src/softwareWatch/resources.js` (`usage-activity/active-users`).
+- **MRR / ARR / active_paying_tenants** — `revenue-metrics` aggregate: sums the **plan list price**
+  (normalised to monthly, USD) over orgs with `subscriptionStatus='active'` and a non-free plan.
+  **Excludes:** coupons/discounts, actual `Invoice.amount`, trials, free plans, past_due. Recomputed on
+  read. **Adversarial note:** this computes MRR from *plan price × active orgs*, **not** from `Invoice`
+  rows — so any coupon discount (raw `coupons` collection + `Invoice.discount`, `:140`) is **ignored**,
+  and MRR reads high for discounted accounts. Two sources of "revenue" diverge: plan-price MRR (gateway)
+  vs. actual charged `Invoice.amount`. Cite `src/softwareWatch/resources.js` (revenue-metrics) and
+  `prisma/schema.prisma:138`.
+- **Seats** — count of `status='active'` users per org (`seatsByOrg`, groupBy). This is **seats used**,
+  presented as `seats`; seats *purchased* is `Plan.maxUsers` (a cap, not a purchase). Cite
+  `src/softwareWatch/resources.js`.
+- **Per-org storage** — sum of `Document.fileSize` vs `Organization.storageLimit` (`:21`). Computed in
+  dashboard/report services. Per-company: yes.
+- **Dashboard counts** — documents, users, expiring soon, pending signatures/approvals, per org
+  (`src/services/dashboard.service.js`). Per-company by construction.
+
+**9a — money:**
+
+| Metric / field | Stored unit | Currency source | Multi-currency? | Period | Citation |
+| --- | --- | --- | --- | --- | --- |
+| Plan.monthlyPriceUSD / yearlyPriceUSD | major units (float) | implicit USD (field name) | USD + INR fields both stored | monthly & yearly columns | schema.prisma:707-708 |
+| Plan.monthlyPriceINR / yearlyPriceINR | major units | implicit INR | — | monthly & yearly | :705-706 |
+| Invoice.amount / originalAmount / discount | major units (float) | `Invoice.currency` (default USD) | yes (per-row currency) | one-off per invoice; `billingCycle` on row | :138-142, :133 |
+| CountryPackage.prices (JSON) | major units | `CountryPackage.currency` | yes (per country) | nested monthly/yearly | :912,:915 |
+| Organization.storageLimit | bytes | n/a | n/a | n/a | :21 |
+
+Units are **major** (not paise/cents). Currency is per-row on `Invoice` and per-country on
+`CountryPackage`, but **plan prices carry currency only by field-name convention** (USD vs INR columns),
+which the gateway maps to a `{amount, currency:'USD'}` money object. Billing interval is a separate
+column (`billingCycle`), the standard mixed-interval shape.
+
+**9b — scores:** `NOT_PRESENT`. No health/risk/engagement score is computed or stored (searched
+`score`, `health`, `rating`). So there is nothing whose range/direction needs declaring.
+
+**9c — own cost to run:** `NOT_PRESENT` as metered cost. No AI-token/API-call/compute metering per
+tenant. Storage GB **is** derivable (`Document.fileSize`), and e-mail send counts exist
+(`EmailProvider.sentCount`, `:1145`; `EmailLog`, `:923`) — but infrastructure/licensing cost is not in
+the DB. The gateway declares `cost-licensing` a gap for this reason.
+
+# 10. Per-company feasibility
+
+| Metric | Platform-wide | Per company | If not, why | Citation |
+| --- | --- | --- | --- | --- |
+| Active users | yes | **yes** (`?tenant_id=`→orgId) | — | resources.js active-users |
+| MRR / ARR | yes | **partial** | revenue-metrics aggregates from plan price; per-company requires the org's own plan (available), but ignores coupons | resources.js revenue-metrics |
+| Seats used | yes | **yes** | groupBy orgId | resources.js |
+| Storage used | yes | **yes** | sum Document.fileSize by orgId | dashboard.service.js |
+| Documents / users / pending items | yes | **yes** | orgId scoped | dashboard.service.js |
+| Invoices / payments | yes | **yes** | Invoice.orgId | schema.prisma:128 |
+| Support tickets | yes | **yes** | SupportTicket.orgId | :949 |
+| Referrals | yes | **yes** | Referral.referrerOrgId | :98 |
+| Leads (marketing) | yes | **no** | Lead has no customer-org link (`company` is free text) | :1102 |
+| Email deliverability (sentCount/failCount) | yes | **no** | EmailProvider is platform-global, no orgId | :1145 |
+| Rollup history | yes | **partial** | SwRollup per-tenant only when dimension=orgId | :1066 |
+
+**Metrics that exist ONLY as a platform-wide number: 2** — `EmailProvider` send/fail counters and the
+raw `coupons` usage counters. Both cannot go on a company's page.
+
+# 11. Work given back (the savings feed)
+
+Automated work this product performs **and records**:
+
+- **Expiry/renewal reminders** — `RenewalReminder` (`:434`), one row per document-reminder with
+  `reminderDate`/`sentAt`/`recipientId`/`orgId`. Per-company. Replaces a person manually tracking
+  contract/licence expiry dates in a spreadsheet — ~3–5 min per document watched. Exclude `isSent=false`
+  rows and same-day duplicates (the job is idempotent per document/day).
+- **Activity reminders** — `ActivityReminderLog` (`:858`), one row per activity×period, nudging owners of
+  unactioned signatures/approvals/expiries. Company via the entity/recipient. Replaces a manager chasing
+  people — ~2 min each. Exclude retries (de-duped by `@@unique([activityType,entityId,periodKey])`).
+- **Inactivity reminders** — `InactivityReminderLog` (`:893`), one row per user×stage×dormancy-spell.
+  Per-user→company. Replaces manual "who's gone quiet" checks.
+- **Scheduled usage reports** — generated + e-mailed per org (`UsageReportConfig`, `:817`); occurrence
+  recorded only as `lastRunKey`/`lastSentAt` (a **counter/last-run**, not one row per send) — weaker.
+- **Outbound e-mail** — `EmailLog` (`:923`), one row per send with `orgId`/`category`/`status`. Per-
+  company (when orgId set). Replaces manually composed notifications. Exclude `status='skipped'/'failed'`.
+- **Auto-archive** — daily job mutates `Document.status` but writes **no per-occurrence row** — invisible
+  as a savings event (only the resulting status remains).
+
+Net: strong per-occurrence coverage for reminders and e-mail (`RenewalReminder`, `ActivityReminderLog`,
+`InactivityReminderLog`, `EmailLog`); weaker for reports (counter) and auto-archive (no event row).
+
+# 12. Data the product holds that nobody asked about
+
+- **Raw `coupons` collection** (not in Prisma; `prisma.$runCommandRaw`, `src/services/coupon.service.js:53`)
+  — discount codes with validity windows and usage counters. Platform-global. Distinctive and invisible
+  to schema-only tooling.
+- **`OrgSetting.value` JSON** (`:788`) — per-org configuration including the authentication/2FA policy;
+  real per-company config with no fixed schema.
+- **`VisitorLog`/`VisitorSession`** (`:618`,`:649`) — full per-user clickstream (path, referrer,
+  duration, browser/os/device). Richer product-usage telemetry than most DMS products keep; subject to a
+  retention purge.
+- **`Lead.raw` JSON** (`:1115`) — verbatim inbound marketing-lead payloads from Meta/Google/n8n.
+- **`EmailLog.body`** (`:934`) — rendered HTML of every outbound e-mail (for a preview modal). Bulky and
+  potentially PII-bearing.
+
+# 13. Metrics that could be derived but are not
+
+- **DAU/WAU/MAU per company** — from `VisitorLog` (event stream) or `User.lastLogin`. `needs a join`.
+- **Churn events** — from `Organization.subscriptionStatus` transitions; but no status-history table, so
+  only current state is known → `needs new instrumentation` (a status-history or event row on change).
+- **True MRR after discounts** — from `Invoice.amount` rows instead of plan price. `needs a rollup job`.
+- **Trial→paid conversion** — from `Organization.source`/`trialEndsAt` + first paid `Invoice`.
+  `needs a join`.
+- **Feature adoption** — no per-feature event stream exists → `needs new instrumentation`.
+- **Per-company automated-work savings feed** — from `RenewalReminder`/`ActivityReminderLog`/`EmailLog`.
+  `needs a rollup job` (per action×company×month).
+- **Document lifecycle / renewal rate** — from `RenewalHistory` (`:454`). `needs a join`.
+
+# 14. Gaps and silent-failure pre-flight
+
+- **Cancellation/churn reason:** `NOT_PRESENT`. No reason field on `Organization`; `Referral.voidReason`
+  (`:110`) exists but is referral-specific. (repo-only.)
+- **Downgrade vs cancellation:** not distinguishable — only a single `subscriptionStatus`; no plan-change
+  history.
+- **Involuntary (payment failed) vs voluntary:** partially — `Invoice.status='failed'` (`:144`) and
+  `subscriptionStatus='past_due'` exist, but there is no churn-reason linking them.
+- **Trial vs paying:** distinguishable — `subscriptionStatus='trial'` and `trialEndsAt` (`:24`,`:26`). No
+  "reached core action" activation flag.
+- **Seats purchased vs used:** used = active-user count (derived); purchased = `Plan.maxUsers` (a cap,
+  `:710`), not a per-org purchased number. So "seats purchased" is effectively `NOT_PRESENT` per org.
+- **Pending cancellation (cancel-at-period-end) vs live:** `NOT_PRESENT` — no `cancel_at_period_end`
+  field; `subscriptionStatus='cancelled'` is terminal, with `currentPeriodEnd` (`:28`) but no pending
+  flag.
+- **Why a company went quiet:** no record beyond dormancy timestamps.
+- **Reasonable-but-false assumptions:** that soft-deletes are recoverable (they are hard deletes); that
+  MRR reflects money charged (it reflects plan list price); that there is a per-org subscription row
+  (there is not — it is derived from `Organization` columns).
+
+Checklist:
+
+1. **Plan ↔ subscription join.** `PASS`. The "subscription" is `Organization`; its `subscriptionPlan`
+   (`:18`) is the plan **slug**, and the gateway joins to `Plan.key` (`:702`) — same string space,
+   byte-identical. (repo-only.)
+2. **Mixed billing intervals.** Present but handled: `billingCycle` sits beside the price columns
+   (`Invoice.billingCycle:133`, `Organization.billingCycle:25`); plans store monthly and yearly in
+   separate columns. One-off charges: each `Invoice` is a discrete row, `billingCycle` still stamped.
+3. **Money with no currency.** `Invoice` carries `currency` (`:142`); `CountryPackage` carries `currency`
+   (`:912`); **plan prices carry currency only by field-name (USD/INR columns), not a currency column** —
+   the gateway assumes USD. Restated verdict: mostly present; plan-price currency is implicit.
+4. **Status values as they appear.** `UNKNOWN` (needs a DB read for distinct values). Declared enums:
+   `Organization.subscriptionStatus` = trial|active|past_due|suspended|cancelled (`:24`); `User.status`
+   default active (`:189`) with inactive/suspended used in code. Whether the data holds stray casings
+   (`"ACTIVE"`) is unverifiable repo-only — flagged.
+5. **Soft-delete columns.** `PRESENT_BROKEN`/absent: **no entity has a `deleted_at`.** Deletes are hard
+   (Organization/User/Document/SupportTicket) or flag-based (`isActive`, `status='archived'`). Deleted
+   rows vanish; live counts only. The gateway hardcodes `deleted_at: null`, so the reader can never see a
+   deletion.
+6. **`last_login_at`.** `PRESENT` and written (`User.lastLogin`, `auth.service.js:102/286/383`). (Restated
+   from §7.)
+7. **Company id on users/subscriptions.** `User.orgId` is required/non-null (`:162`). The "subscription"
+   is the `Organization` itself, so its company id is the row id. Null share: `UNKNOWN` but schema
+   forbids null on `User.orgId`.
+8. **Id stability.** Stable — MongoDB `ObjectId` primary keys, never regenerated; no materialised views.
+9. **Timezone.** UTC in storage, IST only in display (restated from §6).
+10. **200-with-error-body.** None found in the gateway — unknown domain/resource returns real `404`;
+    bad key `401` (`src/softwareWatch/gateway.routes.js`, `src/softwareWatch/auth.js`). Product routes use
+    a standard error middleware (`ApiError` → 4xx/5xx). (repo-only.)
+11. **Parent ids resolving nowhere.** Real risk after hard-deletes (restated from §5a): child rows
+    (versions, replies, audit) can outlive a deleted parent id. `ProductUpdate.createdById` has no
+    relation.
+12. **Empty vs not-asked.** `UNKNOWN` per table (repo-only). Candidates that may be empty-because-unused
+    vs superseded: `ApprovalWorkflow`/`ApprovalStep` (approval feature — usage unknown), `Tag`,
+    `Comment`. Cannot be decided without row counts.
+
+# 15. Cost to close the gaps
+
+| Gap | Status | Effort | Risk | What it would take here | What the reader gains | Citation |
+| --- | --- | --- | --- | --- | --- | --- |
+| `last_login_at` on auth path | already present | — | none | nothing — already written | dormancy/activation | auth.service.js:102 |
+| Cancellation reason | missing | S | low | add `cancellationReason` on Organization + capture at the cancel flow | voluntary-churn insight | schema.prisma:24 |
+| Seat count on subscriptions | missing (used is derived) | S | low | store purchased seats per org (today only `Plan.maxUsers` cap) | seat utilisation / upsell | :710 |
+| Company identity (`website`,`tax_id`,`registration_no`) | missing | S | none | 3 nullable columns on Organization + a settings form | strong cross-product matching | :12 |
+| `company_ref` nullable slot | missing | S | none | one nullable column on Organization | central id assignment | serializers.js |
+| Generic event table | partial | M | low | `VisitorLog` is close; a `tenant_id,user_id,event,entity,created_at` table would unify it | feature adoption, DAU/WAU | :618 |
+| Monthly per-company rollup | partial | M | low | `SwRollup` exists but snapshots derived metrics; add per-company money/usage rows | reproducible trends | :1066 |
+| Audit trail for sensitive mutations | already present | — | none | `AuditLog` exists | attribution | :592 |
+| API request logging | partial | S | none | `SwAccessLog` logs the gateway; product API is unlogged | usage/latency | :1051 |
+| **Soft delete (`deleted_at`)** | PRESENT_BROKEN/missing | L | real | add `deletedAt` across deletable entities + switch hard deletes to soft — touches core delete flows | deletions become visible; counts stop lying | (no column anywhere) |
+| Subscription-as-row + amount-based MRR | missing | L | real | model a real subscription/payment ledger MRR instead of plan-price MRR | correct revenue after discounts | resources.js revenue-metrics |
+
+**Single highest-value gap to close: company identity keys (`website`/`tax_id`).** It is `S`/`none-risk`
+and it is the one thing that lifts cross-product matchability from `weak` to `strong` — the entire reason
+the portfolio exists.
+
+# 16. Sensitivity — PII, secrets and consent
+
+- **Personal data:** `User` (email, name, phone, avatar — `:163-168`), `Organization` (email, phone,
+  address — `:15-17`), `Lead` (name/email/phone/company — `:1104-1107`), `ContactMessage`
+  (name/email/phone — `:769-771`), `Comment`/`Notification` (free text), `EmailLog.to`/`.body`
+  (`:925,:934`), `VisitorLog`/`VisitorSession` (IP, user-agent — `:628,:654`).
+- **Special-category/regulated:** `NOT_PRESENT` (no health/biometric/government-id/minor data;
+  signatures are image files, `UserSignature.signatureImagePath:475`).
+- **Must-never-leave columns:** `User.password` (bcrypt hash, `:164`), `User.twofaSecret`/
+  `twofaPendingSecret` (`:178,:183`), `SharedLink.passwordHash` (`:681`), `SmtpConfig.password` (`:804`),
+  `EmailProvider.password` (encrypted, `:1138`), `LeadConnector.secret` (encrypted, `:1092`),
+  `SwKey.keyHash` (`:1033`), Razorpay/Stripe ids on Organization/Invoice. **This report exposes none of
+  their values.** Env secrets (`JWT_SECRET`, `DATABASE_URL`, `SMTP_PASS`) are names only — no values read.
+- **Consent recorded:** partially. `Organization.emailVerified` (`:29`) and users' verification exist;
+  `ContactMessage`/`Lead` have no marketing opt-in/opt-out or unsubscribe list — so there is **no
+  suppression list** for outreach. A reader must not assume consent for lead/contact e-mails.
+- **Residency/regulatory constraint in repo:** `NOT_PRESENT` (searched `residency`,`gdpr`,`region`).
+  Timestamps and IST display suggest India operation; nothing contractual is encoded.
+
+# 17. Data quality: is any of this real?
+
+- **Nullable-in-practice:** `UNKNOWN` shape without a DB read. Schema-nullable and likely sparse:
+  `Organization.address`/`country`/`currency`/`referralCode`, `User.phone`/`avatar`/`departmentId`,
+  `Document.expiryDate`/`renewalDate`.
+- **`0`/default-as-unknown risk:** `Invoice.amount @default(0)` (`:138`) and `discount @default(0)`
+  (`:140`) — a legitimately-zero manual activation and a missing amount are indistinguishable. Plan
+  price columns `@default(0)` (`:705-708`) — a free plan and an unpriced plan both read 0.
+  `LeadConnector.leadCount @default(0)`. These are the columns where a zero may mean "unknown".
+- **Seed/demo data:** `prisma/seed.js` creates the platform-admin org, its roles, and a demo super-admin
+  (`admin@odms.com`, password seeded) — exclude these. No customer-org seeding found.
+- **Is the running data real, seeded, or mixed? `UNKNOWN`** — not verifiable repo-only. The presence of a
+  seeded demo admin and a separate `odms-test` instance suggests production and test data are separated,
+  but which the reader would pull cannot be determined without connecting. **State plainly to the reader:
+  verify before trusting any absolute number.**
+- **Known-broken/abandoned tables:** none clearly abandoned; `ApprovalWorkflow`/`ApprovalStep` usage is
+  unverified. The raw `coupons` collection lives outside Prisma (a maintenance hazard, not broken).
+- **Misdescriptive names:** `Document.status='archived'` and `Organization.isActive` function as
+  "not deleted" markers, not lifecycle truth; `seats` in gateway output means seats **used**, not
+  purchased; MRR means **plan-price** MRR, not charged revenue.
+
+# 18. The resource source map (conformance diff vs the existing gateway)
+
+The gateway at `/api/software-watch/v1` already serves most of these under a **2.0 taxonomy** (domain
+names differ from the labels below, but resource names and shapes align). `serve` = the gateway already
+emits it; `derive` = computable, not yet a named resource; `gap` = needs new capture; `absent` = N/A.
+
+| Resource | Backing table / query | Local → expected field mapping | Missing | Verdict |
+| --- | --- | --- | --- | --- |
+| account-subscription/plans | `Plan` | `key→id`, `monthlyPriceUSD→monthly_price{USD}`, `maxUsers→seats_included` | plan-price currency implicit | **serve** |
+| account-subscription/subscriptions | `Organization` (derived) | `id→id/tenant_id`, `subscriptionPlan→plan_id`, `subscriptionStatus→status`, active-users→`seats`, `currentPeriodEnd→current_period_end` | `cancel_at_period_end`, `cancellation_reason`, real `amount`, `deleted_at` | **serve** (partial fields) |
+| account-subscription/tenants | `Organization` | `id`,`name`,`slug`,`country`,`currency`,email-domain(derived) | identity keys (website/tax_id/reg_no), `deleted_at` always null | **serve** (identity thin) |
+| users-identity/users | `User` | `orgId→tenant_id`, `lastLogin→last_login_at`, `email`,`createdAt` | `deleted_at` always null | **serve** |
+| usage-activity/active-users | `User` aggregate | total/active/…/as_of | churned = deactivations only | **serve** |
+| billing-revenue/payments | `Invoice` + revenue-metrics | `amount`,`currency`,`orgId→tenant_id`; aggregate `mrr`,`arr` | MRR ignores coupons; no waterfall | **serve** (partial) |
+| billing-revenue/invoices | `Invoice` | `amount`,`status`(paid/refunded/failed),`createdAt→issued_at` | **no `due_at`/`paid_at`/`attempt_count`/overdue** — receipts, not AR | **gap** |
+| cost-licensing/license-spend | — | — | not metered | **gap** |
+| customer-org-master/customers | `Organization` (+derived mrr/seats) | id,name,status,plan,mrr,seats,country | health_score, lifetime_value | **serve** |
+| customer-org-master/contacts | `User` (role=org_admin) | `email`,`orgId→tenant_id`,`role` | no dedicated contact entity; opt-in absent | **derive** |
+| subscription-lifecycle/churn-events | `Organization` (cancelled) | `id→tenant_id`, cancelled status | no reason/voluntary/mrr_lost/occurred_at | **derive** (partial) |
+| acquisition-funnel/trials | `Organization` (trialEndsAt≠null) | `createdAt→started_at`,`trialEndsAt→ends_at` | `converted_at`,`activated` | **serve** |
+| api-automation/automated-actions | reminders + EmailLog | per-occurrence rows exist | not unified per action×company×month | **derive** |
+| support/tickets | `SupportTicket` | subject,status,priority,orgId,createdAt | — | **serve** |
+| feature-adoption/features | — | — | no per-feature event stream | **gap** |
+| feature-adoption/adoption | — | — | " | **gap** |
+| customer-behavior/onboarding | — | — | no onboarding-step tracking | **gap** |
+| customer-behavior/health-scores | — | — | no score computed | **gap** |
+| performance-health/uptime | — | — | not measured | **gap** |
+| performance-health/latency | `SwAccessLog` (gateway only) | status/latency of gateway, not product | product perf not measured | **gap** |
+| performance-health/errors | — | — | not captured as data | **gap** |
+| issues-incidents/incidents | `SupportTicket` | mapped to incidents | — | **serve** |
+| releases-changelog/releases | `ProductUpdate` | version,title,releasedAt | platform-wide, not per-company | **serve** (platform-wide) |
+| sentiment-voc/nps | — | — | no NPS | **gap** |
+| sentiment-voc/feedback | `ContactMessage` | message,email | unscored, prospect-only | **derive** |
+| data-storage/storage | `Document.fileSize` sum + `Organization.storageLimit` | per-org bytes | not a named resource yet | **derive** |
+| api-automation/api-keys | `SwKey` | gateway keys, not customer keys | customers have no API keys | **absent** |
+| integrations/connected-apps | Google SSO / SMTP / EmailProvider | platform integrations | not per-company connected-apps | **gap** |
+
+# 19. Domain coverage (all 34)
+
+Per-company unless noted; PII per §16. (repo-only.)
+
+| # | Domain slug | Status | Coverage % | Backing tables | Derivable not stored | Per-company | PII | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | account-subscription | partial | 60 | Organization, Plan, CountryPackage | true amount MRR | yes | no | subscription is derived from Organization |
+| 2 | users-identity | full | 90 | User, Membership, Role | — | yes | yes | last_login present |
+| 3 | usage-activity | partial | 60 | VisitorLog, VisitorSession, User.lastLogin | DAU/WAU/MAU per company | yes | yes | visitor data purged on retention |
+| 4 | feature-adoption | gap | 0 | — | needs event stream | no | no | no per-feature events |
+| 5 | billing-revenue | partial | 65 | Invoice, coupons(raw) | MRR after discount | yes | no | MRR from plan price, ignores coupons |
+| 6 | cost-licensing | gap | 0 | — | storage GB only | partial | no | no cost metering |
+| 7 | performance-health | gap | 5 | SwAccessLog (gateway) | — | no | no | product perf not measured |
+| 8 | issues-incidents | full | 80 | SupportTicket, SupportTicketReply | — | yes | no | served as incidents |
+| 9 | security-compliance | partial | 30 | AuditLog, OrgSetting(2FA) | — | yes | no | audit + 2FA policy only |
+| 10 | support | full | 85 | SupportTicket(+replies) | — | yes | no | category incl. feature_request |
+| 11 | data-storage | partial | 50 | Document.fileSize, Organization.storageLimit | per-tenant GB | yes | no | derivable, not a resource |
+| 12 | integrations | partial | 25 | SmtpConfig, EmailProvider, Google SSO | — | no | no | platform integrations only |
+| 13 | api-automation | partial | 40 | SwKey, SwAccessLog | automated-actions unified | partial | no | keys are gateway, not customer |
+| 14 | business-objects | full | 95 | Document, Folder, Category, SignatureRequest, ApprovalWorkflow, Comment, OrgPolicy, SharedLink | — | yes | some | the product's own domain — rich |
+| 15 | profit | gap | 0 | — | revenue − cost (cost missing) | no | no | no cost side |
+| 16 | customer-org-master | full | 70 | Organization | identity keys | yes | yes | identity thin (§3) |
+| 17 | customer-behavior | partial | 30 | VisitorLog, InactivityReminderLog | onboarding funnel | yes | yes | dormancy yes, onboarding no |
+| 18 | subscription-lifecycle | partial | 40 | Organization | churn events + reasons | yes | no | current status only, no history |
+| 19 | contactability | partial | 35 | User, Organization.email | opt-in/opt-out | yes | yes | no consent/suppression list |
+| 20 | acquisition-funnel | partial | 45 | Organization(trial), Lead, ContactMessage, Referral | trial→paid conversion | partial | yes | Lead not org-linked |
+| 21 | sales-pipeline | none | 0 | — | — | — | — | DMS has no sales pipeline |
+| 22 | sentiment-voc | gap | 5 | ContactMessage | NPS/CSAT | partial | yes | messages unscored |
+| 23 | referrals-virality | full | 75 | Referral | — | yes | no | full referral lifecycle |
+| 24 | product-notifications | full | 80 | Notification, EmailLog, RenewalReminder | — | yes | some | strong per-occurrence rows |
+| 25 | contracts-legal | partial | 40 | OrgPolicy, PolicyTemplate | — | yes | no | policy docs, not customer contracts |
+| 26 | finance-detail | partial | 40 | Invoice, coupons(raw) | — | yes | no | receipts; no AR/dunning |
+| 27 | releases-changelog | full | 70 | ProductUpdate | — | no | no | platform-wide only |
+| 28 | experiments | none | 0 | — | — | — | — | no A/B framework |
+| 29 | geo-localization | partial | 30 | Organization.country, CountryPackage, VisitorLog | — | yes | no | country + per-country pricing |
+| 30 | platform-device | partial | 40 | VisitorLog(browser/os/device) | — | yes | yes | device data on visits |
+| 31 | compliance-events | partial | 25 | AuditLog | — | yes | no | generic audit only |
+| 32 | partners-channel | none | 0 | — | — | — | — | no partner/channel model |
+| 33 | enablement-community | none | 0 | — | — | — | — | no community/LMS |
+| 34 | watcher-meta | full | 90 | SwRollup, SwConsumer, SwKey, SwAccessLog | — | partial | no | the gateway's own meta |
+
+Counts: `full` 8, `partial` 17, `gap` 4, `none` 5 (= 34).
+
+# 20. Verdict — what could be shown about one company today
+
+**20a — pillar coverage.**
+
+| Pillar | Question | Fields it looks for | Verdict | What answers it here |
+| --- | --- | --- | --- | --- |
+| Finance | what do they pay? | amount, mrr, plan, status, seats, currency, interval | **strong** | Organization(plan/status/cycle), Invoice(amount/currency), Plan; MRR derivable (plan-price) |
+| Product | what are they using? | email, role, logged_in_at, users, seats, business objects | **strong** | User(+lastLogin), Document/Folder/SignatureRequest, active-users aggregate, VisitorLog |
+| Leads | how did they arrive? | source, signed_up_at, trial_ends_at, referral | **partial** | Organization(source/createdAt/trialEndsAt), Referral; marketing Lead not org-linked |
+| Expenses | what do they cost to run? | cost, spend, storage bytes | **partial** | storage GB derivable (Document.fileSize vs storageLimit); no compute/AI cost |
+| Service | how are they doing with it? | subject, status, priority, opened_at, automation count | **strong** | SupportTicket(+replies), RenewalReminder/ActivityReminderLog/EmailLog savings feed |
+| Traffic | who is finding them? | web/marketing traffic | **nothing** | none by design; VisitorLog is product-usage, not acquisition traffic |
+
+**20b — in prose.** If a gateway were pointed at this product tomorrow, a company's page would show a
+solid **Finance** panel (plan, status, billing cycle, invoices, a plan-price MRR), a rich **Product**
+panel (users with real last-login, active-user counts, document/e-signature/approval activity, even a
+clickstream), a strong **Service** panel (support tickets and a genuine automated-work savings feed from
+reminders and e-mail), and a decent **Leads/Expenses** partial (signup/trial/referral origin; storage
+cost only). What would be **blank**: cost-to-run beyond storage, health/onboarding scores (none exist),
+churn *reasons* and downgrade/involuntary distinctions, true discount-adjusted revenue, any deletion
+history (hard deletes, no `deleted_at`), and strong cross-product **identity** (no website/tax_id) so the
+company might not be confidently matched to its records in other products at all.
+
+**20c — the three risks** (→ `summary.json.top_risks`):
+1. MRR is computed from **plan list price × active orgs**, not from `Invoice` — so coupons/discounts are
+   ignored and revenue reads high, silently.
+2. **No `deleted_at` anywhere** (hard deletes) — deleted users/tenants/documents vanish, so totals only
+   rise and churn/history is unreliable, with no error.
+3. **Weak identity** (no website/tax_id/registration_no) — cross-product matching is name + e-mail-domain
+   only, so this company may be mis-matched or unmatched in the portfolio.
+
+# 21. Open questions for the maintainer
+
+**Blocking (a wrong guess corrupts data):**
+- Is the running database you want LensyOS to read **production or `odms-test`**, and does it hold real or
+  seeded customer data?
+- Should MRR be plan-price (current gateway) or charged-`Invoice.amount`? They diverge on every
+  discounted account.
+- Are `Organization` rows ever hard-deleted operationally, or only flagged `isActive=false`? (Determines
+  whether the missing `deleted_at` actually loses customers.)
+
+**Useful (would improve coverage):**
+- Do you intend to add company identity keys (`website`/`tax_id`)? That single change lifts matchability
+  from weak to strong.
+- Is the `coupons` collection (raw, outside Prisma) still in use, and should its usage counters feed
+  billing?
+- Are `ApprovalWorkflow`/`ApprovalStep` actively used, or a superseded feature? (Empty-vs-not-asked.)
+- What is the true row volume of `VisitorLog`/`AuditLog`/`EmailLog` (largest tables), and the retention
+  window configured for visitor cleanup?
+
+## Self-check
+
+- [x] `lensyos/` contains exactly `README.txt`, `capability-report.txt`, `summary.json`; nothing else in
+  the repo was created or modified
+- [x] Entity count stated: 47 Prisma models, 0 framework tables (Prisma/Mongo `db push`), §4 lists all 47
+  + the raw `coupons` collection
+- [x] Every claim carries a citation or names the search terms behind a "not found"
+- [x] Every behavioural claim is marked `(repo-only)` (the whole report is repo-only — no DB read)
+- [x] No secrets, keys, connection strings, or customer-identifying values appear
+- [x] No record content pasted — counts/enums/`UNKNOWN` only
+- [x] Every unknown uses `NOT_PRESENT`/`PRESENT_BROKEN`/`PARTIAL`/`UNKNOWN` — no blank cells, no zero for
+  absence
+- [x] §2 names every table that cannot be attributed to a company (15 + coupons)
+- [x] §3 rates matchability (`weak`) and names the one field that would most improve it (`website`)
+- [x] §10 states how many metrics exist only platform-wide (2)
+- [x] §15 names the single highest-value gap (company identity keys)
+- [x] §17 states the running data is real/seeded is `UNKNOWN` (repo-only) and why
+- [x] §18 has a verdict for all 13 core resources (plus the extended set)
+- [x] §19 classifies all 34 domains, none omitted (full 8 / partial 17 / gap 4 / none 5)
+- [x] §20a gives a verdict for all six pillars, including Traffic (`nothing`)
+- [x] `summary.json` is valid JSON, every key present, no value contradicts the report
+- [x] No gateway code, route, serializer or migration was written — this is a mapping only

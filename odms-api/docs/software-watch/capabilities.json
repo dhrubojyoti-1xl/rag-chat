@@ -1,0 +1,375 @@
+{
+  "software": {
+    "key": "dizola-odms",
+    "name": "Dizola (ODMS)",
+    "category": "document-management"
+  },
+  "contract_version": "2.0",
+  "schema_version": "2.0",
+  "attribution": {
+    "mode": "multi_tenant",
+    "tenant_id_field": "tenant_id",
+    "tenant_directory": {
+      "domain": "identity-directory",
+      "resource": "tenants",
+      "count": null
+    },
+    "identity_fields": [
+      "name",
+      "slug",
+      "website",
+      "legal_name",
+      "registration_no",
+      "tax_id",
+      "primary_email_domain",
+      "email",
+      "country"
+    ],
+    "company_ref_field": "company_ref",
+    "per_tenant_metrics": "partial"
+  },
+  "coverage": {
+    "total": 34,
+    "applicable": 17,
+    "full": 9,
+    "partial": 4,
+    "gap": 4,
+    "none": 17,
+    "coverage_pct": 65
+  },
+  "domains": [
+    {
+      "name": "identity-directory",
+      "label": "Company / tenant directory",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "tenants"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "user-accounts",
+      "label": "User accounts",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "users"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "plans-catalog",
+      "label": "Plan catalog",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "plans"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "subscription-lifecycle",
+      "label": "Subscriptions & churn",
+      "status": "partial",
+      "coverage": 0.5,
+      "resources": [
+        "subscriptions",
+        "churn-events"
+      ],
+      "gaps": [
+        "churn reason / voluntary flag not captured (null)"
+      ]
+    },
+    {
+      "name": "billing-revenue",
+      "label": "Billing & recurring revenue",
+      "status": "partial",
+      "coverage": 0.5,
+      "resources": [
+        "payments",
+        "revenue-metrics"
+      ],
+      "gaps": [
+        "revenue waterfall (new/expansion/contraction) not tracked (null)"
+      ]
+    },
+    {
+      "name": "customer-org-master",
+      "label": "Customer master (org + MRR + seats)",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "customers"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "acquisition-funnel",
+      "label": "Acquisition funnel",
+      "status": "partial",
+      "coverage": 0.5,
+      "resources": [
+        "trials"
+      ],
+      "gaps": [
+        "only trial starts/ends captured; no lead/visit funnel stages"
+      ]
+    },
+    {
+      "name": "content-documents",
+      "label": "Documents (core object)",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "documents"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "esignature",
+      "label": "E-signature workflow",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "signature-requests"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "issues-incidents",
+      "label": "Support incidents",
+      "status": "partial",
+      "coverage": 0.5,
+      "resources": [
+        "incidents"
+      ],
+      "gaps": [
+        "support tickets only; no root-cause / corrective-action model"
+      ]
+    },
+    {
+      "name": "growth-referrals",
+      "label": "Referrals",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "referrals"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "activity-audit",
+      "label": "Activity audit log",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "audit-events"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "watcher-meta",
+      "label": "Rollup history (gateway meta)",
+      "status": "full",
+      "coverage": 1,
+      "resources": [
+        "rollups"
+      ],
+      "gaps": []
+    },
+    {
+      "name": "cost-licensing",
+      "label": "Cost & licensing spend",
+      "status": "gap",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [
+        "infrastructure / licensing cost is billed off-platform — not recorded"
+      ]
+    },
+    {
+      "name": "integrations",
+      "label": "Connected apps / integrations",
+      "status": "gap",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [
+        "SMTP/email config exists but is not exposed as connected-app metadata"
+      ]
+    },
+    {
+      "name": "sentiment-voc",
+      "label": "Sentiment / voice-of-customer",
+      "status": "gap",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [
+        "contact messages exist but are unscored — no NPS/CSAT"
+      ]
+    },
+    {
+      "name": "api-automation",
+      "label": "Automated actions",
+      "status": "gap",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [
+        "no unified automated-action ledger; system emails are not classified as actions"
+      ]
+    },
+    {
+      "name": "ecommerce-orders",
+      "label": "E-commerce orders",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "ODMS is not an e-commerce product."
+    },
+    {
+      "name": "inventory-stock",
+      "label": "Inventory & stock",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No physical inventory."
+    },
+    {
+      "name": "shipping-logistics",
+      "label": "Shipping & logistics",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No fulfilment."
+    },
+    {
+      "name": "marketing-campaigns",
+      "label": "Marketing campaigns",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No campaign engine."
+    },
+    {
+      "name": "ads-spend",
+      "label": "Ad spend",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No advertising platform."
+    },
+    {
+      "name": "crm-deals",
+      "label": "CRM deals / pipeline",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No CRM/sales pipeline."
+    },
+    {
+      "name": "hr-payroll",
+      "label": "HR & payroll",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No payroll module."
+    },
+    {
+      "name": "project-tasks",
+      "label": "Projects & tasks",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No project management."
+    },
+    {
+      "name": "time-tracking",
+      "label": "Time tracking",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No timesheets."
+    },
+    {
+      "name": "iot-telemetry",
+      "label": "IoT telemetry",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No devices."
+    },
+    {
+      "name": "fleet-geolocation",
+      "label": "Fleet / geolocation",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No fleet tracking."
+    },
+    {
+      "name": "media-streaming",
+      "label": "Media streaming",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No media delivery."
+    },
+    {
+      "name": "gaming-sessions",
+      "label": "Gaming sessions",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "Not a game."
+    },
+    {
+      "name": "real-estate-listings",
+      "label": "Real-estate listings",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No listings."
+    },
+    {
+      "name": "appointments-scheduling",
+      "label": "Appointments & scheduling",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No booking engine."
+    },
+    {
+      "name": "learning-courses",
+      "label": "Learning / courses",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No LMS."
+    },
+    {
+      "name": "healthcare-clinical",
+      "label": "Healthcare / clinical",
+      "status": "none",
+      "coverage": 0,
+      "resources": [],
+      "gaps": [],
+      "reason": "No clinical records."
+    }
+  ]
+}

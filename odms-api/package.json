@@ -1,0 +1,75 @@
+{
+  "name": "odms-backend",
+  "version": "1.0.0",
+  "description": "Office Document Management System - Backend API",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "generate": "prisma generate",
+    "db:push": "prisma db push",
+    "prisma:generate": "prisma generate",
+    "prisma:seed": "node prisma/seed.js",
+    "prisma:studio": "prisma studio",
+    "seed:plans": "node src/scripts/seedPlans.js",
+    "seed:policy-templates": "node src/scripts/seedPolicyTemplates.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1002.0",
+    "@aws-sdk/s3-request-presigner": "^3.1002.0",
+    "@prisma/client": "^6.4.1",
+    "archiver": "^7.0.1",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "docx": "^9.7.1",
+    "docxtemplater": "^3.68.7",
+    "docxtemplater-image-module-free": "^1.1.1",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "geoip-lite": "^1.4.10",
+    "helmet": "^8.0.0",
+    "html-to-docx": "^1.8.0",
+    "joi": "^17.13.3",
+    "jsonwebtoken": "^9.0.2",
+    "mammoth": "^1.12.0",
+    "mongodb": "^7.1.0",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.9.16",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.1.200",
+    "pizzip": "^3.2.0",
+    "qrcode": "^1.5.4",
+    "razorpay": "^2.9.6",
+    "sanitize-html": "^2.17.6",
+    "sharp": "^0.33.5",
+    "socket.io": "^4.8.1",
+    "speakeasy": "^2.0.0",
+    "stripe": "^21.0.1",
+    "swagger-jsdoc": "^6.2.8",
+    "swagger-ui-express": "^5.0.1",
+    "ua-parser-js": "^2.0.10"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9",
+    "prisma": "^6.4.1"
+  },
+  "overridesComment": "sanitize-html@2.17.6 pulls htmlparser2@12 (ESM-only), which its own CommonJS index.js require()s — that throws ERR_REQUIRE_ESM on Node 18. Pin htmlparser2 within sanitize-html to the CJS-requireable v8 (same Parser API). Scoped so the unrelated top-level htmlparser2@3.x is left alone.",
+  "overrides": {
+    "sanitize-html": {
+      "htmlparser2": "^8.0.2"
+    }
+  },
+  "keywords": [
+    "odms",
+    "document-management",
+    "express",
+    "prisma"
+  ],
+  "license": "ISC"
+}

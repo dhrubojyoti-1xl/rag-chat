@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Inter — the app's UI typeface. Same source and weight range as
+         sop-app so the two products render identically. `display=swap` shows
+         the system fallback immediately and swaps Inter in when it lands,
+         rather than blocking first paint on a font request. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <title>Dizola - Office Document Management System</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Apply the saved accessibility text size before first paint to avoid a
+         flash of the default size on reload. Mirrors fontSizeStore scales. -->
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('odms-font-size');
+          var size = raw ? (JSON.parse(raw).state || {}).fontSize : 'medium';
+          var scale = size === 'compact' ? 0.875 : size === 'large' ? 1.125 : 1;
+          document.documentElement.style.fontSize = scale * 100 + '%';
+          document.documentElement.setAttribute('data-font-size', size || 'medium');
+        } catch (e) {}
+      })();
+    </script>
+    <!-- Same trick for appearance. Without this a dark-mode user gets a bright
+         white flash on every reload, because the store only applies the saved
+         mode once React has mounted and rehydrated. Mirrors themeStore. -->
+    <script>
+      (function () {
+        var SWATCHES = {
+          blue: '#1890ff',
+          indigo: '#6366f1',
+          violet: '#722ed1',
+          teal: '#13c2c2',
+          green: '#52c41a',
+          amber: '#fa8c16'
+        };
+        try {
+          var raw = localStorage.getItem('odms-theme');
+          var state = raw ? JSON.parse(raw).state || {} : {};
+          var mode = state.mode === 'dark' ? 'dark' : 'light';
+          var color = SWATCHES[state.colorTheme] ? state.colorTheme : 'blue';
+          document.documentElement.setAttribute('data-theme', mode);
+          document.documentElement.style.colorScheme = mode;
+          document.documentElement.setAttribute('data-color-theme', color);
+          document.documentElement.style.setProperty('--app-color-primary', SWATCHES[color]);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

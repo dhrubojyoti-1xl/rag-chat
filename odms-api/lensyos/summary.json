@@ -1,0 +1,155 @@
+{
+  "lensyos_capability_summary": 3,
+  "product_name": "Dizola (ODMS)",
+  "product_category": "document-management",
+  "analysed_at": "2026-08-07",
+  "commit": "87adc69",
+  "verified_against_running_instance": "no",
+
+  "stack": { "language": "JavaScript (Node.js)", "framework": "Express", "database": "MongoDB", "orm": "Prisma" },
+
+  "deployment": {
+    "topology": "single_shared_instance",
+    "instances_estimate": null,
+    "internet_reachable": "yes",
+    "gateway_present": true
+  },
+
+  "tenancy": {
+    "mode": "multi_tenant",
+    "company_table": "Organization",
+    "company_id_column": "orgId",
+    "company_count_estimate": null,
+    "entities_total": 47,
+    "entities_company_attributable": 32,
+    "entities_not_attributable": 15,
+    "roles_distinguishable": "yes"
+  },
+
+  "identity": {
+    "legal_name": "absent",
+    "website": "absent",
+    "primary_email_domain": "derivable",
+    "registration_no": "absent",
+    "tax_id": "absent",
+    "address": "partial",
+    "primary_contact_email": "present",
+    "company_ref_slot": "absent",
+    "matchability": "weak",
+    "best_single_improvement": "website (or tax_id/GSTIN) on Organization"
+  },
+
+  "time": {
+    "oldest_record": null,
+    "newest_record": null,
+    "timezone": "utc",
+    "monthly_trend_possible": "yes",
+    "backfill_distorted_timestamps": "unknown"
+  },
+
+  "signals": {
+    "last_login_at": "present",
+    "soft_delete": "none",
+    "status_history": "partial",
+    "cancellation_reason": "no",
+    "downgrade_distinguishable": "no",
+    "involuntary_churn_distinguishable": "no",
+    "trial_distinguishable": "yes",
+    "seats_stored": "derivable",
+    "consent_recorded": "no"
+  },
+
+  "money": {
+    "currency_stored": "per_row",
+    "currencies_present": ["USD", "INR"],
+    "minor_units": "no",
+    "billing_intervals_mixed": "yes",
+    "own_cost_metered": "no"
+  },
+
+  "metrics": {
+    "computed_total": 5,
+    "per_company_capable": 4,
+    "platform_wide_only": 2,
+    "score_range_declared": "no_scores"
+  },
+
+  "automated_work": {
+    "records_automated_actions": "yes",
+    "per_occurrence_rows": "yes",
+    "action_types_estimate": 5
+  },
+
+  "resources": {
+    "serve": [
+      "account-subscription/plans",
+      "account-subscription/subscriptions",
+      "account-subscription/tenants",
+      "users-identity/users",
+      "usage-activity/active-users",
+      "billing-revenue/payments",
+      "customer-org-master/customers",
+      "acquisition-funnel/trials",
+      "support/tickets",
+      "issues-incidents/incidents",
+      "releases-changelog/releases"
+    ],
+    "derive": [
+      "customer-org-master/contacts",
+      "subscription-lifecycle/churn-events",
+      "api-automation/automated-actions",
+      "sentiment-voc/feedback",
+      "data-storage/storage"
+    ],
+    "gap": [
+      "billing-revenue/invoices",
+      "cost-licensing/license-spend",
+      "feature-adoption/features",
+      "feature-adoption/adoption",
+      "customer-behavior/onboarding",
+      "customer-behavior/health-scores",
+      "performance-health/uptime",
+      "performance-health/latency",
+      "performance-health/errors",
+      "sentiment-voc/nps",
+      "integrations/connected-apps"
+    ],
+    "absent": [
+      "api-automation/api-keys"
+    ]
+  },
+
+  "domains": {
+    "full": 8,
+    "partial": 17,
+    "gap": 4,
+    "none": 5
+  },
+
+  "pillars": {
+    "finance": "strong",
+    "product": "strong",
+    "leads": "partial",
+    "expenses": "partial",
+    "service": "strong",
+    "traffic": "nothing"
+  },
+
+  "gaps_effort_s": [
+    "cancellation_reason",
+    "seat_count_purchased",
+    "company_identity_keys",
+    "company_ref_slot",
+    "api_request_logging"
+  ],
+  "highest_value_gap": "company identity keys (website / tax_id) on Organization",
+  "pii_present": true,
+  "special_category_data": "no",
+  "data_is_real": "unknown",
+  "blocking_questions": 3,
+  "top_risks": [
+    "MRR is computed from plan list price x active orgs, not from Invoice rows, so coupons/discounts are ignored and revenue reads high silently",
+    "No deleted_at anywhere (hard deletes) so deleted users/tenants/documents vanish and totals only rise",
+    "Weak cross-product identity (no website/tax_id/registration_no) so matching is name + email-domain only"
+  ]
+}
