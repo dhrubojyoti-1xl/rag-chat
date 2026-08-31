@@ -43,6 +43,7 @@ import {
   MailOutlined,
   CustomerServiceOutlined,
   EyeOutlined,
+  RobotOutlined,
 } from "@ant-design/icons";
 import { useUIStore } from "../../store/uiStore.js";
 import { useAuthStore } from "../../store/authStore.js";
@@ -293,6 +294,12 @@ const Sidebar = () => {
             ),
           },
         ]
+      : []),
+    // Company Assistant — ask questions about approved company documents.
+    // Shown to any org member who can read documents (the same gate as the
+    // route in App.jsx), so a visible link never 403s on click.
+    ...(showOrgSections && hasPermission(user, 'documents:read')
+      ? [{ key: "/assistant", icon: <RobotOutlined />, label: "Company Assistant" }]
       : []),
     // Employee Handbook — curated company info for every org member.
     ...(showOrgSections

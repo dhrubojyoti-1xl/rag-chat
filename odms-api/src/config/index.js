@@ -95,6 +95,82 @@ const config = {
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
   },
 
+  // ── Company Assistant (secure company-document RAG) ──────────────────────
+  // The whole feature is DISABLED unless `anthropic.apiKey` is set, so the
+  // application behaves exactly as before on a deployment that hasn't
+  // provisioned a key. The key is read server-side only and is never sent to
+  // the browser (see assistant.controller.getStatus, which exposes only a
+  // boolean).
+  assistant: {
+    anthropic: {
+      apiKey: process.env.ANTHROPIC_API_KEY || "",
+      // Management specified Claude/Sonnet as the reasoning layer. Overridable
+      // so the model can be changed without a code deploy.
+      model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5",
+      // A smaller, cheaper model for the two auxiliary calls (query expansion
+      // and per-chunk map-reduce summarisation). Falls back to the main model.
+      fastModel: process.env.ANTHROPIC_FAST_MODEL || "claude-haiku-4-5",
+      maxTokens: parseInt(process.env.ANTHROPIC_MAX_TOKENS, 10) || 1600,
+      // Client-side request timeout in ms. Kept below a typical proxy's 60s
+      // gateway timeout so the user gets our controlled error, not a 504.
+      timeoutMs: parseInt(process.env.ANTHROPIC_TIMEOUT_MS, 10) || 45000,
+      maxRetries: parseInt(process.env.ANTHROPIC_MAX_RETRIES, 10) || 2,
+    },
+
+    // Optional semantic layer. Anthropic has no embeddings endpoint, so this is
+    // a separate, OPTIONAL provider: leave it as "none" (the default) and the
+    // assistant runs on lexical retrieval + Claude-driven query expansion,
+    // adding no vendor beyond Anthropic. Set it to "voyage" or "openai" to
+    // switch retrieval to hybrid (lexical + vector) mode.
+    embeddings: {
+      provider: (process.env.ASSISTANT_EMBEDDINGS_PROVIDER || "none").toLowerCase(),
+      apiKey: process.env.ASSISTANT_EMBEDDINGS_API_KEY || "",
+      model: process.env.ASSISTANT_EMBEDDINGS_MODEL || "",
+      // Requests are batched; keep well under the provider's per-request cap.
+      batchSize: parseInt(process.env.ASSISTANT_EMBEDDINGS_BATCH_SIZE, 10) || 64,
+    },
+
+    retrieval: {
+      // Chunks handed to Claude as grounding context.
+      topK: parseInt(process.env.ASSISTANT_TOP_K, 10) || 8,
+      // Hard ceiling on the characters of company text sent to the model, so a
+      // long document can never blow up the prompt (or the bill).
+      maxContextChars: parseInt(process.env.ASSISTANT_MAX_CONTEXT_CHARS, 10) || 24000,
+      // Lexical candidates pulled from the text index before ranking.
+      lexicalCandidates: parseInt(process.env.ASSISTANT_LEXICAL_CANDIDATES, 10) || 150,
+      // Upper bound on the embeddings loaded for the semantic sweep. At 1.5 KB
+      // per int8 vector this is a few MB — bounded memory, no vector database.
+      maxVectorScan: parseInt(process.env.ASSISTANT_MAX_VECTOR_SCAN, 10) || 1500,
+      // Upper bound on the authorised-source id list. Exceeding it is logged
+      // and reported in the response metadata — never silently truncated.
+      maxAuthorizedSources: parseInt(process.env.ASSISTANT_MAX_AUTHORIZED_SOURCES, 10) || 5000,
+      // Claude rewrites the question into search terms before retrieval. This
+      // is what lets "maternity leave" find a file called
+      // "Employee Benefits and Leave Policy 2026.pdf" without embeddings.
+      queryExpansion: process.env.ASSISTANT_QUERY_EXPANSION !== "false",
+    },
+
+    limits: {
+      maxQuestionChars: parseInt(process.env.ASSISTANT_MAX_QUESTION_CHARS, 10) || 1000,
+      // Prior turns replayed to Claude. Bounded so history can neither grow
+      // without limit nor become an unbounded cost.
+      maxHistoryMessages: parseInt(process.env.ASSISTANT_MAX_HISTORY_MESSAGES, 10) || 6,
+      maxHistoryChars: parseInt(process.env.ASSISTANT_MAX_HISTORY_CHARS, 10) || 4000,
+      // Per-user request ceiling (see assistant.routes.js).
+      rateLimitPerHour: parseInt(process.env.ASSISTANT_RATE_LIMIT_PER_HOUR, 10) || 60,
+      // Characters of a single document fed to the summariser before it
+      // switches to a chunked map-reduce pass.
+      summaryDirectChars: parseInt(process.env.ASSISTANT_SUMMARY_DIRECT_CHARS, 10) || 40000,
+      // Absolute ceiling on the text summarised for one document.
+      summaryMaxChars: parseInt(process.env.ASSISTANT_SUMMARY_MAX_CHARS, 10) || 400000,
+    },
+
+    // Nightly incremental indexing of new/changed documents & policies. Set to
+    // false to index only on demand (POST /api/assistant/reindex).
+    indexJobEnabled: process.env.ASSISTANT_INDEX_JOB !== "false",
+    indexJobCron: process.env.ASSISTANT_INDEX_CRON || "15 3 * * *",
+  },
+
   stripe: {
     secretKey: process.env.STRIPE_SECRET_KEY || "",
     publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",

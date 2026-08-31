@@ -29,6 +29,7 @@ import orgPolicyRoutes from './orgPolicy.routes.js';
 import handbookRoutes from './handbook.routes.js';
 import trackRoutes from './track.routes.js';
 import supportTicketRoutes from './supportTicket.routes.js';
+import assistantRoutes from './assistant.routes.js';
 import { productUpdateAdminRouter, productUpdateUserRouter } from './productUpdate.routes.js';
 import { leadAdminRouter, leadIngestRouter } from './lead.routes.js';
 import emailProviderRoutes from './emailProvider.routes.js';
@@ -167,6 +168,11 @@ router.use('/org-policies', orgPolicyRoutes);
 
 // Employee Handbook — curated view of published policies + read-acknowledgement.
 router.use('/handbook', handbookRoutes);
+
+// Company Assistant — answers employee questions from the approved company
+// documents each user is already allowed to read. Authentication, permission
+// filtering and tenant scoping are all enforced inside the router/service.
+router.use('/assistant', assistantRoutes);
 
 // Visitor tracking ingest (any authenticated user emits their own events)
 router.use('/track', trackRoutes);

@@ -10,7 +10,7 @@ import {
   FileImageOutlined, FileAddOutlined, FileTextOutlined, UploadOutlined, SendOutlined,
   UserOutlined, CommentOutlined, HighlightOutlined, ShareAltOutlined,
   LockOutlined, TeamOutlined, BankOutlined, EyeOutlined, QuestionCircleOutlined,
-  LeftOutlined, RightOutlined, PlusOutlined, DownOutlined,
+  LeftOutlined, RightOutlined, PlusOutlined, DownOutlined, RobotOutlined,
 } from '@ant-design/icons';
 import PdfPreview from '../../components/signatures/PdfPreview.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -23,6 +23,8 @@ import categoryService from '../../services/category.service.js';
 import folderService from '../../services/folder.service.js';
 import departmentService from '../../services/department.service.js';
 import AccessListEditor from '../../components/access/AccessListEditor.jsx';
+import DocumentSummaryModal from '../../components/assistant/DocumentSummaryModal.jsx';
+import assistantService from '../../services/assistant.service.js';
 import DeleteReasonModal from '../../components/common/DeleteReasonModal.jsx';
 import signatureService from '../../services/signature.service.js';
 import userService from '../../services/user.service.js';
@@ -48,6 +50,18 @@ const fileTypeIcons = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': <FileExcelOutlined style={{ color: '#52c41a', fontSize: 36 }} />,
   'image/jpeg': <FileImageOutlined style={{ color: '#faad14', fontSize: 36 }} />,
   'image/png': <FileImageOutlined style={{ color: '#faad14', fontSize: 36 }} />,
+};
+
+// File extensions the Company Assistant can read text from. Mirrors the
+// server's extract.service.js so the Summarise button is only offered where it
+// can actually work; the server re-checks and returns a clear message anyway.
+const SUMMARISABLE_EXTENSIONS = ['.pdf', '.docx', '.doc', '.txt', '.md', '.csv', '.html', '.htm', '.xlsx', '.xls'];
+const isSummarisable = (doc) => {
+  const byPath = SUMMARISABLE_EXTENSIONS.some((ext) => (doc?.filePath || '').toLowerCase().endsWith(ext));
+  const byMime = /pdf|word|excel|spreadsheet|officedocument|text\/plain|text\/html|text\/csv/.test(
+    (doc?.fileType || '').toLowerCase(),
+  );
+  return byPath || byMime;
 };
 
 // Default signature placement (pdf-lib coords) used when admin first adds a placement
@@ -126,6 +140,11 @@ const DocumentDetail = () => {
   const [editAccessLoaded, setEditAccessLoaded] = useState(false);
   // Controlled Delete — reason-required delete dialog.
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  // Company Assistant: summarise this document. Starts false so the button
+  // only appears once the server confirms the feature is configured — it never
+  // flashes in and then out on a deployment without a key.
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [assistantEnabled, setAssistantEnabled] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [orgRoles, setOrgRoles] = useState([]);
   const [addSubject, setAddSubject] = useState(undefined);
@@ -207,6 +226,13 @@ const DocumentDetail = () => {
     documentService.getOfficeStatus()
       .then((res) => setOfficeEnabled(!!(res.data?.data?.enabled ?? res.data?.enabled)))
       .catch(() => setOfficeEnabled(false));
+  }, []);
+  // Is the Company Assistant configured on this deployment? Returns booleans
+  // only — never a credential. A failure just hides the Summarise button.
+  useEffect(() => {
+    assistantService.getStatus()
+      .then((res) => setAssistantEnabled(!!res.data?.data?.enabled))
+      .catch(() => setAssistantEnabled(false));
   }, []);
   const OFFICE_EDITABLE_MIME = new Set([
     // Modern OOXML
@@ -1223,6 +1249,18 @@ const DocumentDetail = () => {
               View in Office
             </Button>
           )}
+          {/* Summarise with the Company Assistant. Offered only when the feature
+              is configured and the file has readable text; the server re-checks
+              this user's access to the document before reading a single byte. */}
+          {assistantEnabled && isSummarisable(document) && (
+            <Button
+              className="doc-action-btn"
+              icon={<RobotOutlined />}
+              onClick={() => setSummaryOpen(true)}
+            >
+              Summarise
+            </Button>
+          )}
           {document.status !== 'archived' && (
             <>
               {canEdit && (
@@ -2029,6 +2067,14 @@ const DocumentDetail = () => {
           )}
         </Form>
       </Modal>
+
+      {/* Company Assistant — plain-language summary of this document. */}
+      <DocumentSummaryModal
+        open={summaryOpen}
+        documentId={id}
+        documentTitle={document.title}
+        onClose={() => setSummaryOpen(false)}
+      />
 
       {/* Controlled Delete — reason required before archiving. */}
       <DeleteReasonModal
